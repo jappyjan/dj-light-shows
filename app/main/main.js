@@ -3,6 +3,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
@@ -13,7 +14,8 @@ import { backups, hashOf, inWords, plainly, repairAll, SaveError } from '../core
 import { applyLights, describeCues, emptySetup } from '../core/setup.js';
 
 let window = null, leaving = false;
-/** The open project: { key, id, dir, location, base, seen, library, files, scanning, turn, name, dirty, drop }. `dir` is null until it is saved for the first time. */
+/** The open project: { key, id, dir, location, base, seen, library, files, scanning, turn, name, dirty, drop, beside }. `dir` is null until it is saved for the first time.
+ * `beside` are folders that can have the originals of SoundSwitch shows: the app's own one can still have an old name, or be with the project this one was copied from. */
 let now = null;
 const own = (...n) => { const d = path.join(app.getPath('userData'), ...n); fs.mkdirSync(d, { recursive: true }); return d; };
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
@@ -23,6 +25,8 @@ const settings = (more) => { const file = path.join(own(), 'app.json'), all = { 
 const store = (location) => (key) => backups(path.join(own('backups'), key), location);
 /** Before anything in a location is read or written: puts a save right that was cut off. Gives what repairAll says. */
 const mend = (location) => { try { return location ? repairAll(own('backups'), location) : null; } catch (e) { throw plainly(e, location); } };
+/** The same before a save. As long as a save that was cut off waits for a locked place, nothing new goes on top of it. */
+const mendFirst = (location) => { if (mend(location) === 'locked') throw new SaveError('readonly', 'This location cannot be written to. Choose Save As, or unlock it'); };
 const CUT = {
   back: 'The last save was cut off. Everything in the project is as it was before it', done: 'The last save was cut off. Everything is in order again',
   left: 'The last save was cut off, and the project was changed since. It stays as it is. Restore a backup has it from before',
@@ -35,8 +39,8 @@ const pickFolder = async (options) => (await pick({ properties: ['openDirectory'
 /** SoundSwitch shows as they were when they were opened. An edited show refers to its original. */
 const originalPath = (hash) => { if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Unknown show'); return path.join(own('originals'), `${hash}.ssfile`); };
 function originalFile(from) {
-  const mine = originalPath(from.hash), beside = now?.dir && path.join(ownFolder(now.dir, now.base?.id), 'originals', `${from.hash}.ssfile`);
-  if (!fs.existsSync(mine) && beside && fs.existsSync(beside)) { const data = fs.readFileSync(beside); if (hashOf(data) === from.hash) fs.writeFileSync(mine, data); }
+  const mine = originalPath(from.hash);
+  for (const folder of now?.dir ? [ownFolder(now.dir, now.base?.id), ...(now.beside ?? [])] : []) { const file = path.join(folder ?? '', 'originals', `${from.hash}.ssfile`); if (!folder || fs.existsSync(mine) || !fs.existsSync(file)) continue; const data = fs.readFileSync(file); if (hashOf(data) === from.hash) fs.writeFileSync(mine, data); }
   if (!fs.existsSync(mine)) throw new Error('The SoundSwitch original of this show is missing. Restore a backup');
   return fs.readFileSync(mine);
 }
@@ -77,11 +81,12 @@ function use(dir, location, old = null, mended = null) {
   there(dir);
   const o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old });
   letGo();
+  adopt(o, cut);
   const work = readJson(workFile(o.key));
   // Bringing an old version's work along counts as not saved: it is only in the app so far.
   const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null, dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
   const doc = mine ? { ...withPositions(mine.doc, o.base), base: dir, name: o.base.name } : o.doc;
-  now = { key: o.key, dir, location, base: o.base, seen: mine?.seen ?? o.seen, name: doc.name, dirty };
+  now = { key: o.key, dir, location, base: o.base, seen: mine?.seen ?? o.seen, name: doc.name, dirty, beside: [o.folder] };
   keep(doc, dirty);
   settings({ last: o.key });
   look();
@@ -121,6 +126,24 @@ function follow(work, key) {
   if (work.dirty && readJson(to)?.dirty) fs.renameSync(workFile(key), legacyName(key)); else { if (work.dirty) writeJson(to, { ...work, dir, seen }); fs.rmSync(workFile(key), { force: true }); }
   return { ...o, seen };
 }
+/**
+ * A stick can come back under another path: when a folder with its name was left behind, the Mac calls it "STICK 1". Then the work and the backups
+ * that are kept for it go along. Only when it is surely the same one: the old path is gone, and either the files are what they were or the save
+ * that was cut off there is one of ours.
+ */
+function adopt(o, cut) {
+  const to = workFile(o.key), stick = (d) => path.basename(d).normalize('NFC').replace(/ \d+$/, ''), rel = (location, dir) => path.relative(location, dir).normalize('NFC');
+  if (!o.base.id || readJson(to)?.dirty) return;
+  for (const n of fs.readdirSync(own('projects')).filter((x) => x.endsWith('.json') && x !== path.basename(to))) {
+    const file = path.join(own('projects'), n), w = readJson(file), key = n.slice(0, -5);
+    if (w?.project !== o.base.id || !w.doc || !w.dir || !w.location || fs.existsSync(w.dir) || rel(w.location, w.dir) !== rel(o.location, o.base.dir) || stick(w.location) !== stick(o.location) || !(['back', 'done', 'left'].includes(cut) || isDeepStrictEqual(w.seen, o.seen))) continue;
+    const songs = w.doc.songs.map((s) => { const at = s.mp3 && inside(w.location, s.mp3); return at ? { ...s, mp3: path.join(o.location, at) } : s; }), [from, there] = [key, o.key].map((k) => path.join(own('backups'), k));
+    if (fs.existsSync(from) && !fs.existsSync(there)) fs.renameSync(from, there);
+    if (w.dirty) writeJson(to, { ...w, dir: o.base.dir, location: o.location, doc: { ...w.doc, base: o.base.dir, songs } });
+    fs.rmSync(file, { force: true });
+    return;
+  }
+}
 const reachable = (work) => { const dir = work.dir ?? work.base; return !dir || fs.existsSync(dir) || !!(work.dir && findAgain(work.dir, work.location, work.project)); };
 const there = (dir) => { if (!fs.existsSync(dir)) throw new SaveError('missing', 'This location is not connected. Connect it and try again'); return true; };
 
@@ -139,8 +162,8 @@ const mp3s = { filters: [{ name: 'MP3', extensions: ['mp3'] }] };
 const readAll = async (files) => { const songs = [], wrong = []; for (const f of files) try { songs.push(await songFrom(f)); } catch (e) { wrong.push(inWords(e)); } return { songs, wrong }; };
 
 function saveNow(doc, { force = false } = {}) {
-  mend(now.location);
-  if (now.seen) { const o = follow({ ...readJson(workFile(now.key)), dir: now.dir, location: now.location, project: now.base?.id, seen: now.seen, dirty: true }, now.key); if (o) Object.assign(now, { dir: o.base.dir, base: o.base, seen: o.seen, key: o.key }); }
+  mendFirst(now.location);
+  if (now.seen) { const o = follow({ ...readJson(workFile(now.key)), dir: now.dir, location: now.location, project: now.base?.id, seen: now.seen, dirty: true }, now.key); if (o) Object.assign(now, { dir: o.base.dir, base: o.base, seen: o.seen, key: o.key, beside: [...(now.beside ?? []), o.folder] }); }
   const had = now.base?.guids, r = savePlace({ doc, dir: now.dir, location: now.location, seen: now.seen, before: now.base, force, originalFile, store: store(now.location) }), first = now.key !== r.key, old = now.key;
   Object.assign(now, { base: r.base, seen: r.seen, key: r.key });
   const listed = new Set(r.base.songs.map((s) => s.guid));
@@ -156,7 +179,7 @@ let tried = null;
 /** Saves under a name in a place where it was not before. An opened project is copied completely first, then saved there. */
 function saveTo(doc, location, name) {
   tried = location;
-  mend(location);
+  mendFirst(location);
   const dir = newPlace(location, name), before = { ...now }, from = now.dir;
   if (from) there(from);
   try {
@@ -165,7 +188,7 @@ function saveTo(doc, location, name) {
       fs.rmSync(temp, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dir), { recursive: true });
       try { copyFolder(from, temp); fs.renameSync(temp, dir); } catch (e) { fs.rmSync(temp, { recursive: true, force: true }); throw e; }
       const o = openPlace(dir, location);
-      Object.assign(now, { dir, location, base: o.base, seen: o.seen, key: o.key, ...(location === before.location ? {} : { files: null }) });
+      Object.assign(now, { dir, location, base: o.base, seen: o.seen, key: o.key, beside: [...(before.beside ?? []), o.folder], ...(location === before.location ? {} : { files: null }) });
     } else Object.assign(now, { dir, location, seen: null, ...(location === before.location ? {} : { files: null }) });
     const r = saveNow(doc), old = from && readJson(workFile(before.key));
     // The changes are in the copy now, so the project they were made in is as it was saved.

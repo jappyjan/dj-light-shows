@@ -145,7 +145,7 @@ function App() {
     clearTimeout(timer.current); setBusy('Restoring…');
     const r = await attempt(() => api.restore(id));
     setBusy(null);
-    if (r) { load(r); const n = r.left.length; if (n) say(`Restored. ${n === 1 ? `“${r.left[0]}” stays` : `${n} songs stay`} as ${n === 1 ? 'it is, because it was' : 'they are, because they were'} moved or exchanged`, 'bad'); else if (!r.notes.length) say('Restored'); }
+    if (r) { load(r); const n = r.left.length; if (n) say(`Restored. ${n === 1 ? `“${r.left[0]}” stays` : `${n} songs stay`} as ${n === 1 ? 'it is, because it was' : 'they are, because they were'} moved or changed since`, 'bad'); else if (!r.notes.length) say('Restored'); }
   };
 
   // Songs and shows

@@ -36,7 +36,7 @@ export function openBase(folder, before = null) {
   if (!writeSetup(setup).equals(setupFile)) throw new Error('The light setup of this project has parts that are not understood yet, so it cannot be opened safely');
   const shows = new Set(fs.readdirSync(dir).flatMap((n) => /^\{([0-9A-F-]{36})\}\.ssfile$/i.exec(n)?.[1].toUpperCase() ?? []));
   const list = before?.songFile.equals(songFile) ? before.songs : whole(() => readSongList(songFile)), own = path.join(dir, '.ssproj');
-  return { dir, id: fs.existsSync(own) ? projectId(fs.readFileSync(own, 'utf8')) : null, name: path.basename(dir, '.ssproj'), setup, setupFile, songFile, guids: shows, songs: list.map((s) => (s.hasShow === shows.has(s.guid) ? s : { ...s, hasShow: shows.has(s.guid) })) };
+  return { dir, id: fs.existsSync(own) ? projectId(fs.readFileSync(own, 'utf8')) : null, name: path.basename(dir).slice(0, -7), setup, setupFile, songFile, guids: shows, songs: list.map((s) => (s.hasShow === shows.has(s.guid) ? s : { ...s, hasShow: shows.has(s.guid) })) };
 }
 
 export function openedProject(base) {
@@ -172,8 +172,10 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
     else if (song.mp3) {
       const file = place(song);
       mp3s[song.guid] = file;
-      if (!known && song.entry && list) list = giveSongId(list, song.entry, song.guid);
-      else if (!known) added.push(listEntry(song, slashes(file)));
+      let given = null;
+      // The entry can have been changed or taken away by another program since. Then the song gets a new one.
+      if (!known && song.entry && list) try { given = giveSongId(list, song.entry, song.guid); } catch { /* not there any more */ }
+      if (given) list = given; else if (!known) added.push(listEntry(song, slashes(file)));
     } else if (!known) throw new Error(`"${song.title}" has no MP3 file`);
     report.push(known?.hasShow ? `The show "${show.name}" replaces the one "${song.title}" had` : `The show "${show.name}" plays with "${song.title}"`);
     if (known && !song.mp3 && !location) report.push(`"${song.title}" itself is not in the export: it has to be on the stick already, with its SoundSwitch ID`);
@@ -227,14 +229,15 @@ export function previewShow(doc, base, show, originalFile) {
 
 /** Writes a file and reads it back. */
 function put(file, data) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); if (!fs.readFileSync(file).equals(data)) throw new Error(`"${path.basename(file)}" was not copied correctly. Use another disk`); }
-/** A complete copy of a folder that can be written to, even when the first one cannot. `skip` leaves files out. Gives how many were copied. */
-export function copyFolder(from, to, skip = () => false) {
+/** A complete copy of a folder that can be written to, even when the first one cannot. `skip` leaves files out, and links stay behind: they can lead anywhere. Gives how many were copied. */
+export function copyFolder(from, to, skip = () => false, rel = '') {
   let n = 0;
-  fs.mkdirSync(to, { recursive: true });
-  for (const name of fs.readdirSync(from, { recursive: true })) {
-    const a = path.join(from, name), b = path.join(to, name), s = fs.statSync(a);
-    if (s.isDirectory()) { fs.mkdirSync(b, { recursive: true }); continue; }
-    if (skip(name)) continue;
+  fs.mkdirSync(path.join(to, rel), { recursive: true });
+  for (const e of fs.readdirSync(path.join(from, rel), { withFileTypes: true })) {
+    const name = path.join(rel, e.name), a = path.join(from, name), b = path.join(to, name);
+    if (e.isDirectory()) { n += copyFolder(from, to, skip, name); continue; }
+    if (!e.isFile() || skip(name)) continue;
+    const s = fs.statSync(a);
     put(b, fs.readFileSync(a)); fs.utimesSync(b, s.atime, s.mtime); n++;
   }
   return n;

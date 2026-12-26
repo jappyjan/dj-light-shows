@@ -7,10 +7,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { giveSongId, readSongList, writeSongList } from '../../poc/src/song-list.js';
 import { forStick, readTags } from '../core/mp3.js';
-import { exportTo, newProject, openBase, openShow } from '../core/project.js';
+import { copyFolder, exportTo, newProject, openBase, openShow } from '../core/project.js';
 import { findAgain, lookAt, newPlace, openPlace, ownForCopy, savePlace } from '../core/location.js';
 import { canUndo, follow } from '../core/changes.js';
-import { backups, repairAll, splitTag } from '../core/saving.js';
+import { backups, freshName, repairAll, splitTag } from '../core/saving.js';
 import { defaultStage } from '../core/stage.js';
 import { demoLights, demoProject, light } from './demo.js';
 
@@ -381,7 +381,7 @@ test('a stick with prepared files cannot lead the app out of the location', () =
 
 test('links where the app wants to write are not followed', () => {
   const s = setting(), out = path.join(s.dir, 'private.txt'); fs.writeFileSync(out, 'mine');
-  for (const n of ['.djlights-saving', 'SoundSwitch/Village Hall.ssproj/SoundSwitchVenues.bin.djlights-new']) fs.symlinkSync(out, path.join(s.stick, n));
+  for (const n of ['.djlights-saving', freshName('SoundSwitch/Village Hall.ssproj/SoundSwitchVenues.bin')]) fs.symlinkSync(out, path.join(s.stick, n));
   const { doc } = s.open(); s.save(named(doc, 'New name')); assert.equal(fs.readFileSync(out, 'utf8'), 'mine'); assert.equal(s.open().doc.lights[0].name, 'New name');
 });
 
@@ -453,4 +453,64 @@ test('a copy of a real project: unchanged means unchanged, and going back means 
   store(r.key).restore(r.backup);
   assert.ok(JSON.stringify(everything(place)) === JSON.stringify(with1), 'every byte is back');
   assert.ok(JSON.stringify(everything(real)) === JSON.stringify(before), 'the original was not touched');
+});
+
+test('folders that are only links are not written into, emptied or copied', () => {
+  const s = setting(), out = path.join(s.dir, 'documents'), { doc } = s.open(), up = path.dirname(s.project), own = path.join(up, 'Village Hall.djlights'); fs.mkdirSync(out); fs.writeFileSync(path.join(out, 'letter.txt'), 'mine');
+  s.save({ ...doc, stages: [defaultStage(doc.lights)] }); fs.symlinkSync(out, path.join(own, 'x')); fs.symlinkSync('.', path.join(s.project, 'round')); fs.symlinkSync(out, path.join(s.project, 'y'));
+  const to = path.join(s.dir, 'copy'); copyFolder(s.project, to); assert.ok(!fs.existsSync(path.join(to, 'y')) && !fs.existsSync(path.join(to, 'round')) && fs.existsSync(path.join(to, '.ssproj')));
+  const next = path.join(up, 'Renamed.ssproj'); fs.renameSync(s.project, next); const o = s.open(next); s.save(named(o.doc, 'New name')); assert.equal(fs.readFileSync(path.join(out, 'letter.txt'), 'utf8'), 'mine');
+  // The folder itself is a link.
+  const real = path.join(s.dir, 'elsewhere'); fs.renameSync(up, real); fs.symlinkSync(real, up); const setup = path.join(real, 'Renamed.ssproj', 'SoundSwitchVenues.bin'), before = fs.readFileSync(setup), again = s.open(next);
+  assert.throws(() => s.save(named(again.doc, 'Newest')), { code: 'link' }); assert.ok(fs.readFileSync(setup).equals(before));
+});
+
+test('going back leaves the tags alone that another program wrote since', () => {
+  const s = setting(), f = mp3(path.join(s.stick, 'Loose.mp3'), 9), { doc } = s.open(), r = s.save(withShow(doc, { ...LOOSE, mp3: f })), theirs = Buffer.concat([Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x10', 'latin1'), Buffer.alloc(16), noise(9)]); fs.writeFileSync(f, theirs);
+  assert.deepEqual(s.store(r.key).restore(r.backup).left, ['Loose.mp3']); assert.ok(fs.readFileSync(f).equals(theirs));
+});
+
+test('a copy made in the Finder does not take the folder of the first project away', () => {
+  const s = setting(), { doc } = s.open(), up = path.dirname(s.project), main = path.join(up, 'Main.ssproj'), copy = path.join(up, 'Village Hall copy.ssproj'); s.save({ ...doc, stages: [{ ...defaultStage(doc.lights), name: 'First' }] });
+  fs.cpSync(s.project, copy, { recursive: true }); fs.renameSync(s.project, main);
+  const c = s.open(copy); s.save({ ...c.doc, stages: [{ ...c.doc.stages[0], name: 'In the copy' }] });
+  assert.equal(s.open(main).doc.stages[0].name, 'First'); assert.equal(s.open(copy).doc.stages[0].name, 'In the copy');
+});
+
+test('a copy of a half saved stick is put right too, also when the first one was already', () => {
+  const s = pulled(/Venues/), before = everything(s.stick), { doc } = s.open(); assert.throws(() => s.save({ ...named(doc, 'New name'), stages: [defaultStage(doc.lights)] })); s.back();
+  const twin = path.join(s.dir, 'twin'); fs.cpSync(s.stick, twin, { recursive: true });
+  assert.equal(repairAll(s.home, s.stick), 'back'); assert.deepEqual(everything(s.stick), before); assert.equal(repairAll(s.home, twin), 'back'); assert.deepEqual(everything(twin), before);
+});
+
+test('names as long as a disk allows can be saved, and put back when it is cut off', () => {
+  const place = path.join(work, 'long names'), home = path.join(work, 'long names mac'), name = `${'x'.repeat(251)}.mp3`; fs.mkdirSync(place); fs.writeFileSync(path.join(place, name), 'old'); let cut = true;
+  const b = backups(path.join(home, 'p'), place, { step: (x) => { if (x === 'check' && cut) { cut = false; fs.renameSync(place, `${place} away`); throw Object.assign(new Error('x'), { code: 'EIO' }); } } });
+  assert.throws(() => b.commit({ [name]: Buffer.from('new') })); fs.renameSync(`${place} away`, place); fs.writeFileSync(path.join(place, 'z'), 'z');
+  assert.equal(repairAll(home, place), 'done'); b.commit({ [name]: Buffer.from('newer') }); assert.equal(fs.readFileSync(path.join(place, name), 'utf8'), 'newer');
+  assert.throws(() => b.commit({ [`${'y'.repeat(300)}`]: Buffer.from('x') }), { code: 'name' }); assert.deepEqual(fs.readdirSync(place).sort(), [name, 'z']);
+});
+
+test('a show whose file has small letters is not removed when somebody changed it', () => {
+  const s = setting(), { doc } = s.open(), f = mp3(path.join(s.stick, 'Loose.mp3'), 9); s.save(withShow(doc, { ...LOOSE, mp3: f }));
+  const file = path.join(s.project, `{${LOOSE.guid}}.ssfile`), low = path.join(s.project, `{${LOOSE.guid.toLowerCase()}}.ssfile`); fs.renameSync(file, low); const o = s.open().doc; fs.copyFileSync(path.join(s.project, 'SSAutoLoop1.ssfile'), low);
+  assert.throws(() => s.save({ ...o, shows: [], removed: [LOOSE.guid] }), { code: 'outside' }); assert.ok(fs.existsSync(low));
+});
+
+test('a song whose entry in the list was changed meanwhile gets a new one', () => {
+  const s = setting(), file = path.join(s.project, 'SoundSwitchTrackMap.bin'), e = { guid: null, title: 'Loose', artist: 'Someone', file: '/Loose.mp3', bpm: 120, ms: 30000, minor: 0, key: -1, grid: 1, beats: [{ first: 0.05, bpm: 120 }] }, list = readSongList(fs.readFileSync(file));
+  fs.writeFileSync(file, writeSongList([...list, { ...e, title: 'Renamed there' }])); const { doc } = s.open(), f = mp3(path.join(s.stick, 'Loose.mp3'), 9);
+  s.save(withShow(doc, { ...LOOSE, mp3: f, entry: { title: e.title, artist: e.artist, file: e.file } })); assert.deepEqual(readSongList(fs.readFileSync(file)).slice(-2).map((x) => [x.title, x.guid]), [['Renamed there', null], ['Loose', LOOSE.guid]]);
+});
+
+test('the ending of a project folder can have capital letters', () => {
+  const s = setting(), to = path.join(path.dirname(s.project), 'Loud.SSPROJ'); fs.renameSync(s.project, to);
+  assert.deepEqual(lookAt(s.stick).projects, [{ dir: to, name: 'Loud' }]); const o = s.open(to); assert.equal(o.doc.name, 'Loud'); s.save(named(o.doc, 'New name')); assert.equal(s.open(to).doc.lights[0].name, 'New name');
+});
+
+test('undo more than one step after a save still takes the show off the stick', () => {
+  const s = setting(), { doc } = s.open(), f = mp3(path.join(s.stick, 'Loose.mp3'), 9), one = named(doc, 'New name'), two = withShow(one, { ...LOOSE, mp3: f }), saved = { ...two, ...{} }; s.save(two);
+  const back = follow(one, two, saved).doc, all = follow(doc, back, saved).doc; assert.deepEqual(all.removed, [LOOSE.guid]); s.save(all); assert.ok(!fs.existsSync(path.join(s.project, `{${LOOSE.guid}}.ssfile`)));
+  // A show that is empty again counts as none.
+  const empty = { ...two, shows: two.shows.map((x) => ({ ...x, blocks: [] })) }; assert.deepEqual(follow(empty, two, saved).doc.removed, [LOOSE.guid]);
 });

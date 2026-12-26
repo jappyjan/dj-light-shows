@@ -24,11 +24,11 @@ export function lookAt(folder) {
   if (!fs.statSync(dir).isDirectory()) throw new Error('Choose a folder');
   const up = path.dirname(dir), named = (d) => path.basename(d).toLowerCase() === 'soundswitch';
   if (dir.toLowerCase().endsWith('.ssproj')) return { location: named(up) ? path.dirname(up) : up, projects: [{ dir, name: path.basename(dir).slice(0, -7) }] };
-  return { location: named(dir) ? up : dir, projects: projectsIn(dir).map((d) => ({ dir: d, name: path.basename(d, '.ssproj') })) };
+  return { location: named(dir) ? up : dir, projects: projectsIn(dir).map((d) => ({ dir: d, name: path.basename(d).slice(0, -7) })) };
 }
 
 /** Work and backups are kept per project and place, so that two copies of one project never mix. */
-const keyFor = (dir, id) => guidFrom('place', id ?? '', dir);
+const keyFor = (dir, id) => guidFrom('place', id ?? '', dir.normalize('NFC'));
 export const keyOf = (base) => keyFor(base.dir, base.id);
 
 const nameFor = (dir) => dir.replace(/\.ssproj$/i, '.djlights'), rawOwn = (folder) => { try { return JSON.parse(fs.readFileSync(path.join(folder, 'project.json'), 'utf8')); } catch { return null; } };
@@ -61,10 +61,14 @@ function findOwn(base) {
   return others.find(alone) ?? others[0] ?? null;
 }
 
+/** A show is the same whether its file is written in small or capital letters. */
+const isShow = (n) => /^\{[0-9A-F-]{36}\}\.ssfile$/i.test(n), inList = (n) => (isShow(n) ? `${n.slice(0, 38).toUpperCase()}.ssfile` : n);
+/** All files in a folder and below it. Links are left out, they can lead anywhere. */
+const filesIn = (dir, rel = '') => fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => { const n = path.join(rel, e.name); return e.isDirectory() ? filesIn(dir, n) : e.isFile() ? [n] : []; });
 /** The hashes of everything a save could replace. */
 function look(base) {
   const seen = { [SETUP]: hashOf(base.setupFile), [SONGS]: hashOf(base.songFile) };
-  for (const n of fs.readdirSync(base.dir)) if (/^\{[0-9A-F-]{36}\}\.ssfile$/i.test(n)) seen[n.replace(/^.*$/, (x) => `${x.slice(0, 38).toUpperCase()}.ssfile`)] = hashOf(fs.readFileSync(path.join(base.dir, n)));
+  for (const n of fs.readdirSync(base.dir)) if (isShow(n)) seen[inList(n)] = hashOf(fs.readFileSync(path.join(base.dir, n)));
   const own = path.join(ownFolder(base.dir, base.id), 'project.json');
   seen.own = fs.existsSync(own) ? hashOf(fs.readFileSync(own)) : null;
   return seen;
@@ -82,12 +86,12 @@ const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !
 /**
  * Opens one project: { doc, base, location, seen, key, notes }. `old` is what an earlier version of the app kept for it.
  * Lights that were changed elsewhere count as they are in the project. A show that was changed elsewhere is opened as it is in the file, and
- * our version stays as a show without a song.
+ * our version stays as a show without a song. `folder` is where the app's own files are, which can still have an old name.
  */
 export function openPlace(dir, location, { before = null, old = null } = {}) {
-  const base = openBase(dir, before), seen = look(base), found = findOwn(base), own = found?.damaged ? null : found, fresh = openedProject(base), notes = [], key = keyOf(base);
+  const base = openBase(dir, before), seen = look(base), found = findOwn(base), own = found?.damaged ? null : found, fresh = openedProject(base), notes = [], key = keyOf(base), folder = own?.folder ?? null;
   if (found?.damaged) notes.push('The app’s own file here is damaged, so stages and looks are missing. A backup may still have them');
-  if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], back: [], base: dir, name: base.name } : fresh, base, location, seen, key, notes };
+  if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], back: [], base: dir, name: base.name } : fresh, base, location, seen, key, notes, folder };
   const doc = { ...fresh, ...checked(own.doc, location), version: 2, base: dir, name: base.name, removed: [], back: [] };
   if (own.files?.[SETUP] !== seen[SETUP]) {
     Object.assign(doc, { lights: fresh.lights, nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
@@ -101,7 +105,7 @@ export function openPlace(dir, location, { before = null, old = null } = {}) {
     return { ...s, song: null, was: s.song, name: `${s.name} (your version)` };
   });
   if (away) notes.push(`${away === 1 ? 'A show was' : `${away} shows were`} changed outside this app. Your ${away === 1 ? 'version is' : 'versions are'} under “Shows without a song”`);
-  return { doc, base, location, seen, key, notes };
+  return { doc, base, location, seen, key, notes, folder };
 }
 
 /** Always in the same order, so that the same content gives the same file. */
@@ -117,10 +121,12 @@ function ownFiles(doc, base, id, folder, hashes, mp3s, location, originalFile) {
 /** Whether there is anything that SoundSwitch's own files do not say. */
 const plain = (doc, setup) => !doc.shows.length && !doc.songs.length && !doc.stages?.length && (!setup || !doc.positions || describePositions(setup).every((p) => doc.positions.some((x) => x.id === p.id)));
 
+/** The projects in a folder that have this ID. A copy made in the Finder has the same one. */
+const withId = (folder, id) => projectsIn(folder).filter((d) => { try { return projectId(fs.readFileSync(path.join(d, '.ssproj'), 'utf8')) === id; } catch { return false; } });
 /** A project that is not where it was: under a new name in the same place, or null. `id` is the one in its own file. */
 export function findAgain(dir, location, id) {
   if (!id || fs.existsSync(dir) || !fs.existsSync(location)) return null;
-  const same = projectsIn(location).filter((d) => { try { return projectId(fs.readFileSync(path.join(d, '.ssproj'), 'utf8')) === id; } catch { return false; } });
+  const same = withId(location, id);
   return same.length === 1 ? same[0] : null;
 }
 
@@ -150,13 +156,13 @@ export function savePlace({ doc, dir, location, seen, before = null, force = fal
   const ownName = path.join(own, 'project.json'), other = base && findOwn(base), known = other?.damaged ? null : other;
   if (!plain(doc, setup) || known) {
     for (const [n, d] of Object.entries(ownFiles(named, base, id, path.join(location, folder), hashes, mp3s, location, originalFile))) { const rel = path.relative(location, n), at = path.join(location, rel); if (!fs.existsSync(at) || !fs.readFileSync(at).equals(d)) files[rel] = d; }
-    // Beside a project that has a new name now, its folder still has the old one.
-    if (known && known.folder !== ownFolder(dir, id) && !fs.existsSync(known.folder.replace(/\.djlights$/i, '.ssproj'))) for (const n of fs.readdirSync(known.folder, { recursive: true })) if (fs.statSync(path.join(known.folder, n)).isFile()) gone.push(path.relative(location, path.join(known.folder, n)));
+    // Beside a project that has a new name now, its folder still has the old one. With a copy of the project here it can belong to that.
+    if (known && known.folder !== ownFolder(dir, id) && !fs.existsSync(known.folder.replace(/\.djlights$/i, '.ssproj')) && !withId(path.dirname(dir), id).some((d) => d !== dir)) for (const n of filesIn(known.folder)) gone.push(path.relative(location, path.join(known.folder, n)));
   }
   if (base && seen && !force) {
-    const now = look(base), names = [...Object.keys(files), ...gone].filter((n) => path.dirname(n) === folder || n === ownName).map((n) => (n === ownName ? 'own' : path.basename(n))), wrote = store(keyFor(dir, id)).wrote(), ours = (n) => wrote[n === 'own' ? ownName : path.join(folder, n)];
+    const now = look(base), names = new Map([...Object.keys(files), ...gone].filter((n) => path.dirname(n) === folder || n === ownName).map((n) => [n === ownName ? 'own' : inList(path.basename(n)), n])), wrote = store(keyFor(dir, id)).wrote();
     // What this app wrote itself is not from outside, also when it was cut off before it could remember that.
-    const other = names.filter((n) => (now[n] ?? null) !== (seen[n] ?? null) && (now[n] ?? null) !== ours(n));
+    const other = [...names].filter(([n, file]) => (now[n] ?? null) !== (seen[n] ?? null) && (now[n] ?? null) !== wrote[file]).map(([n]) => n);
     if (other.length) throw new SaveError('outside', 'This project was changed outside this app since you opened it', { files: other });
   }
   const written = [...Object.keys(files), ...gone];

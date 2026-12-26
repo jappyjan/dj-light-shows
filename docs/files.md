@@ -29,6 +29,8 @@ the shows play just the same, and the app shows them as blocks. That SoundSwitch
 
 While the app saves there is a small file `.djlights-saving` at the top of the location. It has the number of that save. When a save is cut off it
 stays, and tells the app which backup belongs to it, also when the stick comes back under another name. The app takes it away itself.
+When another Mac saves on top of a cut-off save, the file also remembers that (`over`: the folders written since), so that the first Mac only puts
+back what nobody has touched. Folders that are links are never written into or copied, because they can lead out of the location.
 
 Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.
 

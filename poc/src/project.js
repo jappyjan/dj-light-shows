@@ -8,9 +8,10 @@ import { readSongList } from './song-list.js';
 export function projectsIn(folder) {
   const dir = path.resolve(folder);
   if (!fs.existsSync(dir)) throw new Error(`There is no folder ${dir}`);
-  if (dir.endsWith('.ssproj')) return [dir];
+  const named = (n) => n.toLowerCase().endsWith('.ssproj');
+  if (named(dir)) return [dir];
   const at = fs.existsSync(path.join(dir, 'SoundSwitch')) ? path.join(dir, 'SoundSwitch') : dir;
-  return fs.readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.endsWith('.ssproj') && !e.name.startsWith('.')).map((e) => path.join(at, e.name)).sort();
+  return fs.readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory() && named(e.name) && !e.name.startsWith('.')).map((e) => path.join(at, e.name)).sort();
 }
 /** The same, for those that need one. */
 export function findProjects(folder) {
