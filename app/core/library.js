@@ -73,7 +73,7 @@ export class Library {
   /** The music files that were found. */
   setFiles(files) { this.#files = files; this.#build(); }
 
-  /** Which entry a file belongs to: by its ID, by its whole path, by its path in the location, then by its name together with title or artist. If two would fit, none is taken. */
+  /** Which entry a file belongs to: by its ID, by its whole path, by its path in the location, then by its name together with the title, or with the artist when there is no title. If two would fit, none is taken. */
   #build() {
     const entries = this.#entries, byId = new Map(entries.filter((e) => e.guid).map((e) => [e.guid, e])), names = new Set(this.#files.filter((f) => !f.id || !byId.has(f.id)).map((f) => plain(last(f.file)))), byName = new Map(), file = new Map(), rest = [];
     if (names.size) for (const e of entries) { const n = plain(last(slashes(e.path))); if (names.has(n)) byName.set(n, [...(byName.get(n) ?? []), e]); }
@@ -83,13 +83,13 @@ export class Library {
       // A file can have an ID that this project does not know. Then it can only be meant by an entry that has none itself.
       if (!e && !this.guids.has(f.id)) {
         const all = (byName.get(plain(last(f.file))) ?? []).filter((x) => !f.id || !x.guid), full = plain(path.join(this.#location ?? '', f.file)), end = `/${plain(f.file)}`;
-        for (const fits of [(x) => plain(slashes(x.path)) === full, (x) => plain(slashes(x.path)).endsWith(end) && f.file.includes('/'), (x) => (f.title && plain(f.title) === plain(x.title)) || (f.artist && plain(f.artist) === plain(x.artist)) || (!f.title && plain(last(f.file)).includes(plain(x.title)) && x.title.length > 2)]) {
+        for (const fits of [(x) => plain(slashes(x.path)) === full, (x) => plain(slashes(x.path)).endsWith(end) && f.file.includes('/'), (x) => (f.title && x.from.title ? plain(f.title) === plain(x.title) : (f.artist && plain(f.artist) === plain(x.artist)) || (!f.title && plain(last(f.file)).includes(plain(x.title)) && x.title.length > 2))]) {
           const hits = all.filter(fits);
           if (hits.length) { e = only(hits); break; }
         }
       }
       // An entry without an ID can take the one in the file.
-      if (e && !file.has(e.key)) file.set(e.key, f); else if (!e) rest.push(f);
+      if (e && !file.has(e.key)) file.set(e.key, f); else if (!e || !e.guid || f.id !== e.guid) rest.push(f);
     }
     const seen = new Set();
     this.#rows = entries.map((e) => { const f = file.get(e.key); return this.#row({ ...e, id: f?.id ?? null, listed: true }, f); });

@@ -112,3 +112,9 @@ test('names of songs may start with any sign, only folders of the system are lef
   assert.deepEqual(files.map((f) => f.file).sort(), ['$ave Me.mp3', 'A/$1000.mp3', '~ Wave ~.mp3']);
   assert.deepEqual(remembered(known), files, 'the list can be shown again before the next look');
 });
+
+test('songs with the same file name and artist are not mixed up, and none is left out', () => {
+  const l = new Library({ location: '/Volumes/S', guids: new Set(), songs: [entry(null, 'Alpha', 'Band', '/Users/dj/Old/01.mp3')] }), beta = file('Album2/01.mp3', { title: 'Beta', artist: 'Band', id: id(7) }), rows = () => l.page({ filter: 'all' }).rows.map((r) => [r.title, r.state]).sort();
+  l.setFiles([beta]); assert.deepEqual(rows(), [['Alpha', 'missing'], ['Beta', 'none']]);
+  l.setFiles([file('Album1/01.mp3', { title: 'Alpha', artist: 'Band' }), beta]); assert.deepEqual(rows(), [['Alpha', 'none'], ['Beta', 'none']]);
+});
