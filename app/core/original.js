@@ -6,7 +6,7 @@
 // Positions, movements and saved switches become ordinary blocks. Only what was changed is written anew.
 // The window uses this file too.
 import { compareGuids } from '../../poc/vendor/ss-designer/io.ts';
-import { argb, beatClock, commonTracks, cutColours, cutKeys, cutStrobes, EXTRA, INTENSITY, isEvent, isLook, levelAt, lightKeys, mix, shapeOf } from './timeline.js';
+import { argb, beatClock, commonTracks, cutColours, cutKeys, cutStrobes, EXTRA, INTENSITY, isEvent, isLook, levelAt, lightKeys, mix, shapeOf, tracksOf } from './timeline.js';
 
 export { levelAt };
 
@@ -47,10 +47,12 @@ function coloursIn(colours) {
 /** The colours an original part is made of, before any exchange. */
 export const originalColours = (show, venue, block) => { const { clock, end, last } = timing(show), from = clock(block.src.at), to = block.src.at + block.to - block.from >= last ? end : clock(block.src.at + block.to - block.from); return coloursIn((rowOf(show, venue, block.src.track)?.colours ?? []).filter((c) => c.end > from && c.start < to)); };
 
+/** Dark from `a` to `z`. With one point only, it would get brighter all the way to the next one. */
+const darkKeys = (a, z) => (z - a > 1 ? [{ t: a, level: 0 }, { t: z - 1, level: 0 }] : [{ t: a, level: 0 }]);
 /** What a block does, in song time: points, colours, where the light leaves Main, and strobe. */
 export function contentOf(show, venue, block, track) {
   const { clock, end, last } = timing(show), a = clock(block.from), z = block.to >= last ? end : clock(block.to), whole = [{ start: a, end: z }];
-  if (block.move === 'off') return { a, z, keys: [{ t: a, level: 0 }], active: whole, colours: [], strobes: [] };
+  if (block.move === 'off') return { a, z, keys: darkKeys(a, z), active: whole, colours: [], strobes: [] };
   if (block.move !== 'original') { const own = lightKeys([block], clock, end, track); return { a, z, keys: cutKeys(own.keys, a, z), active: whole, colours: cutColours(own.colours, a, z), strobes: cutStrobes(own.strobes, a, z) }; }
   const r = rowOf(show, venue, block.src.track), d = a - clock(block.src.at), from = a - d, to = Math.min(z - d, end), scale = (block.level ?? 100) / 100;
   if (!r) throw new Error('A part of the original show was not found any more');
@@ -63,6 +65,11 @@ export function contentOf(show, venue, block, track) {
     strobes: shift(cutStrobes(r.strobes, from, to), d),
   };
 }
+
+/** The rows of the timeline for an opened show: everything that has a row in it. */
+export const editable = (lights, show, venue) => { const rows = new Set(show.venues.find((v) => v.guid === venue)?.rows.map((r) => r.id)), own = tracksOf(lights).filter((t) => rows.has(t.row)); return [...commonTracks(own, { main: true, cues: true }), ...own]; };
+/** Those a block may be on: the ones it was opened with, and every switch and value. `from` is what the show says about its original. */
+export const usable = (tracks, from) => tracks.filter((t) => from.tracks.includes(t.id) || ['relay', 'value'].includes(t.kind));
 
 /** The original as blocks. A light only gets blocks where it does not follow Main. */
 export function partsOf(show, venue, tracks) {
@@ -168,7 +175,7 @@ function layer(list, regions, pieces, cut) {
 const setKeys = (r, keys, zero) => { const at = r.lanes.findIndex((l) => l.attr === INTENSITY); return r.lanes.map((l, i) => (i === at ? { ...l, ...(zero ? { fallback: 0 } : {}), keys } : l)); };
 
 function rewrite(r, regions, contents) {
-  const dark = without(regions, contents.map((c) => [c.a, c.z])).flatMap(([a, z]) => (z - a > 1 ? [{ t: a, level: 0 }, { t: z - 1, level: 0 }] : [{ t: a, level: 0 }]));
+  const dark = without(regions, contents.map((c) => [c.a, c.z])).flatMap(([a, z]) => darkKeys(a, z));
   const all = (n) => contents.flatMap((c) => c[n]);
   return {
     ...r, lanes: setKeys(r, layer(keysOf(r), regions, [...dark, ...all('keys')], cutKeys), regions[0][0] === 0),
@@ -189,7 +196,11 @@ export function applyBlocks(show, venue, tracks, blocks, order) {
     const was = before.filter((b) => b.track === t.id), now = blocks.filter((b) => b.track === t.id), old = new Set(was.map(mark)), next = new Set(now.map(mark)), sorted = [...now].sort((a, b) => a.from - b.from);
     if (sorted.some((b, i) => !(b.from >= 0 && b.to > b.from) || (i && b.from < sorted[i - 1].to - 1e-6))) throw new Error(`${t.name}: two blocks are on top of each other`);
     const fresh = now.filter((b) => !old.has(mark(b)) && !still(b)), regions = without(union([...was.filter((b) => !next.has(mark(b))), ...fresh].map((b) => [start(b), stop(b)])), now.filter(still).map((b) => [start(b), stop(b)]));
-    return regions.length ? [[t.id, { regions, contents: fresh.map((b) => contentOf(show, venue, b, t)) }]] : [];
+    if (!regions.length) return [];
+    const contents = fresh.map((b) => contentOf(show, venue, b, t));
+    // Where a hazer or laser had a block and has none any more, it is off. Otherwise it would follow Main there.
+    if (t.risky) contents.push(...without(regions, contents.map((c) => [c.a, c.z])).map(([a, z]) => ({ a, z, keys: darkKeys(a, z), active: [{ start: a, end: z }], colours: [], strobes: [] })));
+    return [[t.id, { regions, contents }]];
   }));
   const extras = (s) => applyExtras(s, show, venue, tracks, blocks, start, stop, order);
   if (!changed.size) return extras(show);

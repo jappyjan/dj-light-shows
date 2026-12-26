@@ -130,7 +130,7 @@ export function compile(show, tracks, last, centre = null) {
     const from = (b, id) => ({ aim: b.position ? [{ id: `${id}/aim`, track: t.id, from: b.from, to: b.to, position: b.position }] : [], go: b.shape === null || b.shape === undefined ? [] : [{ id: `${id}/go`, track: go, from: b.from, to: b.to, shape: b.shape, speed: b.speed ?? 40, size: b.size ?? 40, ...(b.speedTo !== undefined ? { speedTo: b.speedTo } : {}), ...(b.sizeTo !== undefined ? { sizeTo: b.sizeTo } : {}), ...(b.reverse ? { reverse: true } : {}) }] });
     let aim = [], shape = [];
     for (const p of parts) {
-      const set = p.own?.[`${row}/move`] ?? (!t.risky && !still && LOOKS[p.look]?.move && !(p.own?.[row]) ? { position: centre, ...LOOKS[p.look].move } : null);
+      const set = p.own?.[`${row}/move`] ?? (!t.risky && !still && LOOKS[p.look]?.move ? { position: centre, ...LOOKS[p.look].move } : null);
       if (set) { const x = from({ ...set, from: p.from, to: p.to }, `${p.id}/${row}`); aim.push(...x.aim); shape.push(...x.go); }
     }
     const over = (list) => { for (const b of list) { const x = from(b, b.id); if (x.aim.length) aim = onTop(aim, x.aim); shape = [...shape.flatMap((s) => cutBlock(s, [b])), ...x.go]; } };
@@ -147,8 +147,18 @@ export function compile(show, tracks, last, centre = null) {
 
 /** Whether a show does anything at all. */
 export const isEmpty = (show) => !show.from && !show.blocks.length && !(show.parts ?? []).some((p) => p.look || Object.keys(p.own ?? {}).length);
-/** Hazers, smoke machines, lasers and relays that this show starts, by name. */
-export const starts = (show, tracks) => { const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t.of ?? t.name])); return [...new Set([...show.blocks.filter((b) => !['original', 'off'].includes(b.move)).map((b) => b.track), ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([, b]) => b.move !== 'off').map(([k]) => k))].filter((id) => risky.has(id)).map((id) => risky.get(id)))]; };
+/**
+ * Hazers, smoke machines, lasers and relays that this show starts, by name. `cues` are the saved switches, with what each of them sets. What
+ * SoundSwitch recorded only counts where it was moved to another time.
+ */
+export function starts(show, tracks, cues = []) {
+  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t.of ?? t.name])), sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
+  const ids = [
+    ...show.blocks.flatMap((b) => (b.cue ? b.cue.flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
+    ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([, b]) => b.move !== 'off').map(([k]) => k)),
+  ];
+  return [...new Set(ids.filter((id) => risky.has(id)).map((id) => risky.get(id)))];
+}
 
 // --- Changing blocks -----------------------------------------------------------------------------------------------------------
 
@@ -190,6 +200,17 @@ const single = (b) => b.move === 'pulse';
 export const moveEdge = (parts, i, beat, min = 1) => { const a = parts[i], b = parts[i + 1]; if (!b) return parts; const at = Math.max(a.from + min, Math.min(b.to - min, beat)); return parts.map((p) => (p === a ? { ...p, to: at } : p === b ? { ...p, from: at } : p)); };
 export const splitPart = (parts, id, beat, newId) => parts.flatMap((p) => (p.id === id && beat > p.from + 1e-6 && beat < p.to - 1e-6 ? [{ ...p, to: beat }, { ...p, id: newId, from: beat }] : [p]));
 export const joinPart = (parts, id) => { const i = parts.findIndex((p) => p.id === id), next = parts[i + 1]; return i < 0 || !next ? parts : parts.flatMap((p) => (p === next ? [] : p.id === id ? [{ ...p, to: next.to }] : [p])); };
+/**
+ * The show after its tempo was changed: with twice or half as many beats in the song, everything stays at the same time. A small correction
+ * keeps the beats. `was` and `now` are { bpm, first, ms }.
+ */
+export function retime(show, was, now) {
+  const last = lastBeat(now), by = [0.5, 2].find((x) => Math.abs(now.bpm / was.bpm / x - 1) < 0.01) ?? 1, scaled = (b) => ({ ...b, from: b.from * by, to: b.to * by });
+  const parts = (show.parts ?? []).map((p) => ({ ...p, from: Math.round(p.from * by), to: Math.round(p.to * by) })).filter((p) => p.to > p.from);
+  return { ...show, ...(show.parts ? { parts: fitParts(parts, last) } : {}), blocks: by === 1 ? show.blocks : show.blocks.map(scaled) };
+}
+/** Where a song ends, in beats. */
+export const lastBeat = (song) => Math.max(0, (song.ms - song.first) * song.bpm / 60000);
 /** Parts cover the song from the first beat to the last, whatever its length is. */
 export function fitParts(parts, last) {
   const out = parts.filter((p) => p.from < last - 1e-6).map((p) => ({ ...p, to: Math.min(p.to, last) }));

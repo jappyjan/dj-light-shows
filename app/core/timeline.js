@@ -18,7 +18,7 @@ export const SHAPES = ['Circle', 'Left and right', 'Up and down', 'Wide oval', '
 /** Things that only do something where they have a block of their own. The name counts too: some hazers have an ordinary brightness channel. */
 const RISKY = /laser|haze|hazer|smoke|fog|nebel|dunst/i;
 /** Channels that are set to a value for as long as a block lasts. */
-const VALUES = ['relay', 'hazer', 'smoke', 'laser', 'gobo', 'wheel', 'other'];
+export const VALUES = ['relay', 'hazer', 'smoke', 'laser', 'gobo', 'wheel', 'other'];
 
 /** What can be done with a part of a light. `control` is "colour", "uv" (only a UV lamp), "brightness" or null when it has no light to dim. */
 export function abilities(light, part) {
@@ -36,7 +36,7 @@ export const tracksOf = (lights) => lights.flatMap((l) => l.parts.flatMap((p) =>
   return [
     ...(a.control ? [{ ...common, id: String(p.row), name, kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps }] : []),
     ...(a.moves ? [{ ...common, id: `${p.row}/pos`, name: 'Position', kind: 'position', extra: true }, { ...common, id: `${p.row}/shape`, name: 'Movement', kind: 'shape', extra: true }] : []),
-    ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', extra: true })),
+    ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', does: c.does, extra: true })),
   ];
 }));
 /** The rows above the lights. `main`: a show from SoundSwitch, where lights follow one row. `cues`: the project has saved switches. */
@@ -120,8 +120,8 @@ export function lightKeys(blocks, clock, end, track) {
       const from = b.from + i * every, to = Math.min(from + every, b.to), t = clock(from), next = clock(to);
       if (next > end) break;
       if (names.length) {
-        // A colour is held, or goes over into the next one.
-        const paint = (name) => (EXTRA[name] ? [0, EXTRA[name]] : [(0xff000000 | argb(name)) >>> 0, 0]), [colour, extra] = paint(names[i % names.length]), [to, toExtra] = b.blend ? paint(names[(i + 1) % names.length]) : [colour, extra], before = colours.at(-1);
+        // A colour is held, or goes over into the next one. A blink is dark every second time, which takes no colour.
+        const paint = (name) => (EXTRA[name] ? [0, EXTRA[name]] : [(0xff000000 | argb(name)) >>> 0, 0]), n = move === 'blink' ? i >> 1 : i, [colour, extra] = paint(names[n % names.length]), [to, toExtra] = b.blend ? paint(names[(n + 1) % names.length]) : [colour, extra], before = colours.at(-1);
         if (!b.blend && before?.end === t && before.from === colour && before.fromExtra === extra && before.to === colour && before.toExtra === extra) before.end = next;
         else colours.push({ start: t, end: next, from: colour, fromExtra: extra, to, toExtra });
       }
