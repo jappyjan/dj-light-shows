@@ -3,6 +3,7 @@
 // one from its own file. Both go through the same functions, and whatever is not touched here stays as it was.
 import { createHash } from 'node:crypto';
 import { DOES, problems } from './lights.js';
+import { VALUES } from './timeline.js';
 
 /** The general numbers seen in real projects. */
 const GENERAL = [82, 83, 84, 85], BRIGHTNESS = 1, STROBE = 41;
@@ -167,10 +168,11 @@ function changeLight(f, v, was, l, projectId) {
 
 /** Adds things to switch, such as "relay 1 on", as attribute cues. `states` have a name and a list of { row, type, value }. Returns their places in the list. */
 export function addCues(f, states, projectId) {
-  if (!states.length) return { setup: f, places: [] };
+  const idOf = ({ name, values }) => guidFrom(projectId, 'cue', name, JSON.stringify(values)), have = f.cues.items.map((c) => c.guid);
+  if (states.every((s) => have.includes(idOf(s)))) return { setup: f, places: states.map((s) => have.indexOf(idOf(s))) };
   f = structuredClone(f);
   const { guid } = mainVenue(f), list = f.cues, places = states.map(({ name, values }) => {
-    const id = guidFrom(projectId, 'cue', name, JSON.stringify(values)), there = list.items.findIndex((c) => c.guid === id);
+    const id = idOf({ name, values }), there = list.items.findIndex((c) => c.guid === id);
     if (there >= 0) return there;
     list.items.push({ venues: [{ guid, values }], name, colour: 0xff3b82f6, guid: id });
     list.order.push(list.items.length - 1);
@@ -185,18 +187,20 @@ export function describePositions(f) {
   const { guid } = mainVenue(f);
   return f.positions.items.map((p) => ({ id: p.guid, name: p.name, aims: Object.fromEntries((p.venues.find((v) => v.guid === guid)?.values ?? []).map((a) => [a.row, [a.pan, a.tilt]])) }));
 }
-/** A copy of the setup with the positions in `want`. Those that did not change keep every byte. Positions stay in their place, because shows count them. */
+/**
+ * A copy of the setup with the positions in `want`. Those that did not change keep every byte. Shows count positions by their place, so the
+ * ones in the setup stay where they are, also those that are not wanted any more. New ones go to the end.
+ */
 export function applyPositions(f, want, lights) {
-  const before = describePositions(f), moving = lights.flatMap((l) => l.parts.filter((p) => p.channels.some((c) => c.does === 'pan' || c.does === 'tilt')).map((p) => p.row));
-  if (JSON.stringify(before) === JSON.stringify(want)) return f;
-  if (before.some((p, i) => want[i]?.id !== p.id)) throw new Error('A saved position of this project is missing');
+  const plain = (p) => p && JSON.stringify([p.id, p.name, p.aims]), before = new Map(describePositions(f).map((p) => [p.id, plain(p)])), changed = want.filter((p) => before.get(p.id) !== plain(p));
+  if (!changed.length) return f;
+  const moving = lights.flatMap((l) => l.parts.filter((p) => p.channels.some((c) => c.does === 'pan' || c.does === 'tilt')).map((p) => p.row));
   f = structuredClone(f);
-  const { guid } = mainVenue(f), rows = flat(mainVenue(f).tracks).filter((t) => !t.tracks).map((t) => t.row);
-  want.forEach((p, i) => {
+  const { guid } = mainVenue(f), rows = flat(mainVenue(f).tracks).filter((t) => !t.tracks).map((t) => t.row), { items, order } = f.positions;
+  for (const p of changed) {
     if (!p.name.trim()) throw new Error('A position needs a name');
-    if (JSON.stringify(before[i]) === JSON.stringify(p)) return;
-    let item = f.positions.items[i];
-    if (!item) { item = { venues: [], name: p.name, colour: TRACK_COLOURS[i % TRACK_COLOURS.length], guid: p.id }; f.positions.items.push(item); f.positions.order.push(i); }
+    let item = items.find((x) => x.guid === p.id);
+    if (!item) { item = { venues: [], name: p.name, colour: TRACK_COLOURS[items.length % TRACK_COLOURS.length], guid: p.id }; order.push(items.length); items.push(item); }
     item.name = p.name;
     let mine = item.venues.find((v) => v.guid === guid);
     if (!mine) item.venues.unshift(mine = { guid, values: rows.map((row) => ({ row, pan: CENTRE, tilt: CENTRE })) });
@@ -204,10 +208,17 @@ export function applyPositions(f, want, lights) {
       const [pan, tilt] = p.aims[row] ?? [CENTRE, CENTRE], old = mine.values.find((v) => v.row === row);
       if (old) { old.pan = pan; old.tilt = tilt; } else if (p.aims[row]) mine.values.push({ row, pan, tilt });
     }
-  });
+  }
   return f;
 }
-export const describeCues = (f) => f.cues.items.map((c) => ({ id: c.guid, name: c.name || 'No name' }));
+/** The saved switches: { id, name, sets, own }. `sets` are the rows it turns on. `own`: made by this app, for a relay or value of a show. */
+export function describeCues(f, projectId = null) {
+  const { guid } = mainVenue(f), rows = new Map(describe(f).flatMap((l) => l.parts.flatMap((p) => p.channels.map((c) => [`${p.row}/${typeOf(f, p.row, c.at)}`, VALUES.includes(c.does) ? `${p.row}/${c.at}` : ['pan', 'tilt', 'strobe'].includes(c.does) ? null : String(p.row)]))));
+  return f.cues.items.map((c) => {
+    const values = c.venues.find((v) => v.guid === guid)?.values ?? [];
+    return { id: c.guid, name: c.name || 'No name', sets: [...new Set(values.filter((v) => v.value).map((v) => rows.get(`${v.row}/${v.type}`)).filter(Boolean))], own: c.guid === guidFrom(projectId, 'cue', c.name, JSON.stringify(values)) };
+  });
+}
 
 /** SoundSwitch's number for what a channel does. Relays, hazers and such have none of their own, so it depends on the light. */
 export function typeOf(setup, row, channel) {

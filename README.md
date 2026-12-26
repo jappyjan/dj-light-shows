@@ -1,11 +1,12 @@
 # DJ light shows
 
-Make light shows on a Mac that a Denon DJ player plays by itself from a USB stick, without editing them in SoundSwitch.
+Make light shows on a Mac that a Denon DJ player plays by itself from a USB stick, without editing them in SoundSwitch. Open a stick, see
+which songs have a show, set up your lights and stage, make shows down to single beats, and watch live what the player does.
 
 **Status: a first app to try out.** On 26 December 2026 a Denon played a show from a stick that this code wrote, and the light followed it.
-The app builds on that. Projects that it makes completely from scratch have not been tried on a Denon yet.
+The app builds on that. Most of what it can do has not been tried on a Denon yet: see [the list](app/README.md#tried-on-a-denon).
 
-![The timeline of the app](docs/pictures/show.png)
+![A song in the app: the stage, the parts of the song, and effects on its beats](docs/pictures/show.png)
 
 | Where | What |
 |---|---|

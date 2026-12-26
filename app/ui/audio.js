@@ -1,22 +1,39 @@
 // Reads songs and plays them. Without a file it counts time silently, so that a show can be watched without its song.
-import { findBeat } from '../core/beats.js';
+import { api } from './api.js';
 
 const RATE = 44100, STEP = 5; // STEP: milliseconds per point of the picture
-const loaded = new Map();
+const loaded = new Map(), KEEP = 2;
+/** A song that is ready to play takes a lot of memory, so only the last ones are kept. */
+export const forgetAudio = (keep = 0) => { for (const f of [...loaded.keys()].slice(0, Math.max(0, loaded.size - keep))) loaded.delete(f); };
 
-/** { buffer, peaks, step, ms } of an MP3. The file is read once. */
+/** Finds tempo, first beat and parts, away from the window so that nothing freezes. With `known` ({ bpm, first }) only the parts. */
+let helper = null, asked = 0;
+function listen(samples, known = null) {
+  helper ??= new Worker('worker.js');
+  const id = ++asked;
+  return new Promise((ok, no) => {
+    const done = (e) => { if (e.data.id !== id) return; helper.removeEventListener('message', done); if (e.data.wrong) no(new Error(e.data.wrong)); else ok(e.data); };
+    helper.addEventListener('message', done);
+    helper.addEventListener('error', () => no(new Error('Listening did not work. Open the song again')), { once: true });
+    helper.postMessage({ id, samples, rate: RATE, known });
+  });
+}
+
+/** { buffer, peaks, step, ms } of an MP3. */
 export function readAudio(file) {
   if (!loaded.has(file)) loaded.set(file, (async () => {
-    const data = await window.api.readSong(file), buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    const data = await api.readSong(file), buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
     const mono = new Float32Array(buffer.length);
     for (let c = 0; c < buffer.numberOfChannels; c++) { const d = buffer.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / buffer.numberOfChannels; }
     const hop = RATE * STEP / 1000, peaks = new Float32Array(Math.ceil(mono.length / hop));
     let top = 0.01;
     for (let i = 0; i < mono.length; i++) { const p = Math.floor(i / hop), v = Math.abs(mono[i]); if (v > peaks[p]) peaks[p] = v; if (v > top) top = v; }
     for (let i = 0; i < peaks.length; i++) peaks[i] /= top;
-    return { buffer, peaks, step: STEP, ms: buffer.length / RATE * 1000, beat: () => findBeat(mono, RATE) };
-  })().catch((e) => { loaded.delete(file); throw new Error(e.name === 'EncodingError' ? 'This MP3 cannot be read' : e.message); }));
-  return loaded.get(file);
+    return { buffer, peaks, step: STEP, ms: buffer.length / RATE * 1000, listen: (known) => listen(mono, known) };
+  })().catch((e) => { loaded.delete(file); throw new Error(e.name === 'EncodingError' ? 'This MP3 cannot be played. Choose another file' : e.message); }));
+  const mine = loaded.get(file);
+  loaded.delete(file); loaded.set(file, mine); forgetAudio(KEEP);
+  return mine;
 }
 
 export class Player {
@@ -34,6 +51,7 @@ export class Player {
     this.#next = this.#beatAfter(this.position());
     this.#tell();
   }
+  get audio() { return this.#audio; }
   position() { return this.playing ? Math.min(this.#from + Math.max(0, this.#ctx.currentTime - this.#at) * 1000, this.#song?.ms ?? Infinity) : this.#from; }
   #beatAfter(ms) { return this.#song ? Math.max(0, Math.ceil((ms - this.#song.first) / (60000 / this.#song.bpm) - 1e-6)) : 0; }
 

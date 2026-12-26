@@ -1,103 +1,79 @@
-// Songs: from an MP3 file, or from the list of the opened project. Tempo and first beat are found by the app and can be corrected.
-import { useEffect, useRef, useState } from 'react';
-import { readAudio } from './audio.js';
-import { newId, Note, NumberField, TextField, time, useFrame, useView, Wave } from './parts.jsx';
+// All songs: which have a show, and which can get one.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isEmpty } from '../core/looks.js';
+import { api, on, pathOf } from './api.js';
+import { Choice, clamp, Icon, Sheet, time } from './parts.jsx';
 
-export function Songs(props) {
-  const { doc, change, attempt, say, base, song, pick } = props, [busy, setBusy] = useState(false), [finding, setFinding] = useState(false);
-  const add = async () => {
-    const f = await attempt(() => window.api.addSong());
-    if (!f) return;
-    if (doc.songs.some((s) => s.guid === f.guid)) { pick(f.guid); setFinding(false); return say('This song is already here'); }
-    setBusy(true);
-    await attempt(async () => {
-      const audio = await readAudio(f.mp3), beat = audio.beat();
-      change((d) => ({ ...d, songs: [...d.songs, { guid: f.guid, title: f.title, artist: f.artist, bpm: beat?.bpm ?? 120, first: beat?.first ?? 1, ms: Math.floor(audio.ms), mp3: f.mp3, found: !!beat, tagged: f.hadId, listed: f.listed, hasShow: f.hasShow }] }));
-      pick(f.guid); setFinding(false);
-    });
-    setBusy(false);
+const ROW = 58, PIECE = 60;
+const MARKS = { show: ['check', 'Show'], none: ['none', 'No show'], missing: ['missing', 'File missing'], 'mp3-only': ['music', 'MP3 only'] };
+
+/** `place` is where the list was when a song was opened: { top, key }. It goes back there. */
+export function Songs({ doc, change, attempt, say, ask, quiet, place, about, overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }) {
+  const [page, setPage] = useState({ total: 0, counts: {}, scanning: true, pieces: new Map() }), [top, setTop] = useState(place.current.top), [high, setHigh] = useState(700), [found, setFound] = useState(null), [asked, setAsked] = useState(null), [over, setOver] = useState(false), box = useRef(null), run = useRef({ key: null, asked: new Set() }), late = useRef(null), want = useRef(place.current.top || place.current.key ? { ...place.current } : null);
+  const key = JSON.stringify([list, overlay]), first = Math.max(0, Math.floor(top / ROW / PIECE)), last = Math.floor((top + high) / ROW / PIECE);
+  // Every piece that comes back counts, also when the list was scrolled on meanwhile. Only a new search makes the old ones worthless.
+  const read = useCallback(async (keep) => {
+    if (!keep) run.current = { key, asked: new Set() };
+    const mine = run.current;
+    for (let i = first; i <= last; i++) {
+      if (mine.asked.has(i)) continue;
+      mine.asked.add(i);
+      const r = await attempt(() => api.songs({ ...list, from: i * PIECE, count: PIECE }, overlay));
+      if (!r) { mine.asked.delete(i); return; }
+      if (mine !== run.current) return;
+      late.current = key;
+      setPage((p) => ({ run: mine, total: r.total, counts: r.counts, scanning: r.scanning, pieces: new Map(p.run === mine ? p.pieces : []).set(i, r.rows) }));
+    }
+  }, [key, first, last, attempt]);
+  // Typing and new counts start again from the first song that is on the screen.
+  useEffect(() => { read(run.current.key === key); }, [key, first, last]);
+  useEffect(() => { if (box.current && late.current && late.current !== key) box.current.scrollTop = 0; }, [list.text, list.filter, list.sort]);
+  useLayoutEffect(() => {
+    if (!want.current || !page.total) return;
+    box.current.scrollTop = want.current.top;
+    const row = [...box.current.querySelectorAll('.open')].find((b) => b.dataset.key === want.current.key);
+    row?.focus({ preventScroll: true });
+    // The song can be in a piece of the list that is still on its way.
+    if (row || page.pieces.size > last - first) want.current = null;
+  }, [page]);
+  const again = useRef(read); again.current = read;
+  useEffect(() => on('library', (s) => { setFound(s.scanning ? s.found : null); if (!s.scanning) again.current(false); }), []);
+  useEffect(() => { const size = new ResizeObserver(() => box.current && setHigh(box.current.clientHeight)); size.observe(box.current); return () => size.disconnect(); }, []);
+
+  const press = (row) => { place.current.key = row.key; if (picking) { if (row.state === 'mp3-only') return say('Only MP3s can get a new show', 'bad'); if (!row.guid || row.guid !== picking.show.song) make(row, picking.show, picking.move); } else if (row.state === 'show' || doc.shows.some((s) => s.song && s.song === row.guid)) openSong(row); else if (row.state === 'mp3-only') say('Only MP3s can get a new show', 'bad'); else { quiet(); setAsked(row); } };
+  const loose = doc.shows.filter((s) => !s.song), rows = [];
+  for (let i = Math.max(0, Math.floor(top / ROW) - 6); i < Math.min(page.total, Math.ceil((top + high) / ROW) + 6); i++) { const r = page.pieces.get(Math.floor(i / PIECE))?.[i % PIECE]; rows.push(r ? <Row key={r.key} {...{ row: r, i, press, doc, setPicking, remove, picking }} /> : <div key={i} className="song" style={{ top: i * ROW }} />); }
+  const forget = async (s) => {
+    if ((await ask({ title: 'Remove this show?', text: `“${s.name}” has no song, so it is only here.`, buttons: [[null, 'Cancel'], ['yes', 'Remove show', 'bad']] })) !== 'yes') return;
+    change((d) => ({ ...d, shows: d.shows.filter((x) => x.id !== s.id) }));
+    say('Show removed. Undo brings it back');
   };
-  const take = (s) => {
-    if (!doc.songs.some((x) => x.guid === s.guid)) change((d) => ({ ...d, songs: [...d.songs, { ...s, listed: true }] }));
-    pick(s.guid); setFinding(false);
-  };
-  const empty = !doc.songs.length;
-  return (
-    <div className="split">
-      <aside>
-        <h2>Songs for your shows</h2>
-        <ul className="list">{doc.songs.map((s) => <li key={s.guid}><button aria-current={(s === song && !finding) || undefined} onClick={() => { pick(s.guid); setFinding(false); }}><b>{s.title}</b><small>{s.artist}</small><small>{doc.shows.find((x) => x.song === s.guid) ? `Show: ${doc.shows.find((x) => x.song === s.guid).name}` : 'No show yet'}</small></button></li>)}</ul>
-        <button className="add" onClick={add} disabled={busy}>{busy ? 'Listening to the song…' : '+ Add an MP3'}</button>
-        {base && <button className="add" aria-current={finding || (empty) || undefined} onClick={() => setFinding(true)}>+ Take one from this project</button>}
-      </aside>
-      <section className="work">
-        {base && (finding || empty) ? <Search base={base} take={take} have={doc.songs} /> : song ? <Song key={song.guid} {...props} /> : <div className="empty"><h2>Add your first song</h2><p>Choose an MP3 from this Mac. The app finds the tempo and the first beat by itself.</p><button className="main" onClick={add} disabled={busy}>{busy ? 'Listening to the song…' : 'Choose an MP3…'}</button></div>}
-      </section>
+  const drop = (e) => { e.preventDefault(); setOver(false); const files = [...e.dataTransfer.files].map(pathOf).filter(Boolean); if (files.length) addSongs(files); };
+  const keys = (e) => { const n = Number(document.activeElement?.closest('.song')?.dataset.i), d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!d || Number.isNaN(n)) return; e.preventDefault(); const to = clamp(n + d, 0, page.total - 1), y = to * ROW, el = box.current; if (y < el.scrollTop) el.scrollTop = y; else if (y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW - el.clientHeight; setTimeout(() => el.querySelector(`[data-i="${to}"] .open`)?.focus(), 30); };
+  const looking = found !== null || (page.run !== undefined && page.scanning), { text, filter, sort } = list, set = (more) => setList({ ...list, ...more });
+  return <section className={`songs${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }} onDrop={drop}>
+    {picking && <div className="notice"><b>{picking.move ? `Choose the song for “${picking.show.name}”` : `Copy the show of “${picking.show.name}” to…`}</b><button onClick={() => setPicking(null)}>Cancel</button></div>}
+    <div className="tools">
+      <label className="search"><Icon n="find" size={18} /><input type="search" aria-label="Search title or artist" placeholder="Search" value={text} onChange={(e) => set({ text: e.target.value })} /></label>
+      <Choice label="Which songs" value={filter} onChange={(v) => set({ filter: v })} list={[['here', 'Here'], ['show', 'With show'], ['none', 'No show'], ['all', 'All']].map(([v, n]) => [v, <>{n}<small>{(page.counts[v] ?? 0).toLocaleString('en')}</small></>])} />
+      <span className="grow" />{looking && <span className="soft" role="status">Looking for music… {found || ''}</span>}
+      <button className="main" onClick={() => addSongs()}><Icon n="plus" size={18} />Add songs</button>
     </div>
-  );
+    <div className="song-head" role="group" aria-label="Sort by">{[['title', 'Title'], ['artist', 'Artist'], [null, 'Tempo'], [null, 'Length'], ['show', 'Show']].map(([s, n]) => (s ? <button key={n} aria-pressed={sort === s} onClick={() => set({ sort: s })}>{n}</button> : <span key={n}>{n}</span>))}</div>
+    <div className="song-list" ref={box} role="list" aria-label="Songs" onKeyDown={keys} onScroll={(e) => { place.current.top = e.currentTarget.scrollTop; setTop(e.currentTarget.scrollTop); }}>
+      <div style={{ height: page.total * ROW }}>{rows}</div>
+      {!page.total && late.current && <div className="empty">{text ? <><h2>Nothing found</h2>{filter !== 'all' && page.counts.all > 0 && <button onClick={() => set({ filter: 'all' })}>Look in all songs</button>}</> : filter === 'show' ? <><h2>No shows yet</h2><button onClick={() => set({ filter: 'here' })}>Choose a song</button></> : <><h2>{looking ? 'Looking for music…' : 'No songs here yet'}</h2><p>Drop MP3s here, or add them.</p></>}</div>}
+    </div>
+    {loose.length > 0 && <div className="loose"><h2>Shows without a song</h2><ul>{loose.map((s) => <li key={s.id}><b>{s.name}</b><button onClick={() => (s.from ? change((d) => ({ ...d, shows: d.shows.map((x) => (x.id === s.id ? { ...x, song: x.from.guid } : x.song === s.from.guid ? { ...x, song: null } : x)) })) : setPicking({ show: s, move: true }))}>{s.from ? 'Use it again' : 'Use for a song'}</button><button className="icon" aria-label={`Remove ${s.name}`} onClick={() => forget(s)}><Icon n="close" size={16} /></button></li>)}</ul></div>}
+    {asked && <Sheet title={asked.title} close={() => setAsked(null)}><p>{asked.artist}</p>{asked.state === 'missing' && <p>{about.location ? 'Its file is not here.' : 'Its file is missing.'}</p>}{asked.steady === false && <p className="wrong">Its tempo changes. The show follows only the first tempo.</p>}<div className="foot"><button onClick={() => setAsked(null)}>Cancel</button>{asked.state === 'missing' && asked.guid && asked.ms > 0 && asked.bpm > 0 && <button disabled={!doc.lights.length} onClick={() => { setAsked(null); make(asked); }}>Make it without sound</button>}{asked.state === 'missing' && asked.guid && <button className={doc.lights.length ? 'main' : undefined} onClick={async () => { const s = await attempt(() => api.attach(asked.guid)); if (!s) return; change((d) => ({ ...d, songs: [...d.songs.filter((x) => x.guid !== s.guid), s] })); setAsked(null); make({ ...asked, state: 'none' }); }}>Find file…</button>}{(asked.state !== 'missing' || !asked.guid) && <button className="main" autoFocus disabled={!doc.lights.length} onClick={() => { setAsked(null); make(asked); }}>{asked.state === 'missing' ? 'Find file…' : 'Make a show'}</button>}</div>{!doc.lights.length && <p className="soft">First add your lights, on Stage.</p>}</Sheet>}
+  </section>;
 }
 
-function Search({ base, take, have }) {
-  const [text, setText] = useState(''), [found, setFound] = useState(null);
-  useEffect(() => { let current = true; const id = setTimeout(() => window.api.search(text).then((r) => current && setFound(r)), 150); return () => { current = false; clearTimeout(id); }; }, [text]);
-  return <>
-    <h2>Songs in this project</h2>
-    <p className="soft">{base.songs.toLocaleString('en')} songs, {base.withShow} of them with a SoundSwitch show.</p>
-    <TextField label="Search for title or artist" value={text} onChange={setText} type="search" autoFocus />
-    {found && <><ul className="list songs">{found.hits.map((s) => <li key={s.guid}><button onClick={() => take(s)}><b>{s.title}</b><small>{s.artist} · {time(s.ms)} · {Math.round(s.bpm * 10) / 10} bpm</small>{s.hasShow && <span className="tag">Has a show</span>}{have.some((x) => x.guid === s.guid) && <span className="tag">Added</span>}</button></li>)}</ul>
-      <p className="soft" role="status">{!found.hits.length ? 'Nothing found' : found.more ? `And ${found.more.toLocaleString('en')} more. Type more letters to find a song` : ''}</p></>}
-  </>;
-}
-
-function Song({ doc, change, attempt, song, sound, waiting, player, playing, go, openOriginal }) {
-  const [zoom, setZoom] = useState(0.12), [click, setClick] = useState(false), box = useRef(null), head = useRef(null), clock = useRef(null), view = useView(box);
-  const show = doc.shows.find((s) => s.song === song.guid), beat = 60000 / song.bpm, wide = song.ms * zoom;
-  const update = (more, merge) => change((d) => ({ ...d, songs: d.songs.map((s) => (s.guid === song.guid ? { ...s, ...more } : s)) }), merge && `${song.guid} ${merge}`);
-  const setFirst = (ms) => update({ first: Math.max(1, Math.min(Math.round(ms), Math.floor(song.ms / 2))) }, 'first');
-  const setBpm = (bpm) => update({ bpm: Math.round(bpm * 1000) / 1000 }, 'bpm');
-  useEffect(() => { player.click = click; return () => { player.click = false; }; }, [click, player]);
-  useFrame(player, (ms) => {
-    head.current.style.transform = `translateX(${ms * zoom}px)`; clock.current.textContent = `${time(ms)} / ${time(song.ms)}`;
-    const el = box.current, x = ms * zoom;
-    if (player.playing && (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40)) el.scrollLeft = x - 60;
-  });
-  const jump = (ms) => { box.current.scrollLeft = ms * zoom - 100; player.seek(Math.max(0, ms)); };
-  const attach = async () => { const mp3 = await attempt(() => window.api.attachSong(song.guid)); if (mp3) update({ mp3 }); };
-  const assign = (id) => change((d) => {
-    if (id !== 'new') return { ...d, shows: d.shows.map((s) => (s.id === id ? { ...s, song: song.guid } : s.song === song.guid ? { ...s, song: null } : s)) };
-    const s = { id: newId(), name: song.title, song: song.guid, blocks: [] };
-    queueMicrotask(() => go('shows', s.id));
-    return { ...d, shows: [...d.shows.map((x) => (x.song === song.guid ? { ...x, song: null } : x)), s] };
-  });
-  const locked = song.listed; // names of songs in the list belong to the project
-  return <>
-    <div className="head"><h2>{song.title}</h2><button className="danger" onClick={() => change((d) => ({ ...d, songs: d.songs.filter((s) => s !== song && s.guid !== song.guid), shows: d.shows.map((s) => (s.song === song.guid ? { ...s, song: null } : s)) }))}>Remove from this list</button></div>
-    {song.tagged || locked ? <p className="soft">{song.artist} · {time(song.ms)}</p> : <div className="row"><TextField label="Title" value={song.title} onChange={(title) => update({ title }, 'title')} className="wide" /><TextField label="Artist" value={song.artist} onChange={(artist) => update({ artist }, 'artist')} className="wide" /><div className="field"><span>Length</span><output>{time(song.ms)}</output></div></div>}
-
-    <section className="panel"><h3>Light show</h3>
-      <div className="row"><label className="field wide"><span>This song plays</span><select value={show?.id ?? ''} onChange={(e) => assign(e.target.value)}><option value="">{song.hasShow ? 'Its SoundSwitch show, as it is' : 'No show'}</option>{doc.shows.filter((s) => !s.from || s.song === song.guid || s.from.guid === song.guid).map((s) => <option key={s.id} value={s.id}>{s.name}{s.song && s.song !== song.guid ? ' (now with another song)' : ''}</option>)}</select></label>
-        {show ? <button onClick={() => go('shows', show.id)}>Open this show</button> : <>{song.hasShow && <button className="main" onClick={() => openOriginal(song.guid)}>View and edit its show</button>}<button className={song.hasShow ? '' : 'main'} onClick={() => assign('new')}>{song.hasShow ? 'Replace it with a new one' : 'Make a new show'}</button></>}</div>
-      {song.hasShow && show && !show.from && <Note kind="warn">This song has a SoundSwitch show already. In the export, your new show takes its place. The original stays on the old stick.</Note>}
-    </section>
-
-    <section className="panel"><h3>Tempo and first beat</h3>
-      {song.hasShow && (!show || show.from) && <Note>Its SoundSwitch show has its own tempo and first beat. What you set here only counts for new shows.</Note>}
-      {song.steady === false && <Note kind="warn">The tempo of this song changes. Your show follows only the first tempo, so it will drift away later in the song.</Note>}
-      {song.found === false && <Note kind="warn">No clear beat was found. Please set tempo and first beat yourself.</Note>}
-      <div className="transport"><button className="main" onClick={() => player.toggle()} disabled={waiting}>{playing ? 'Stop' : 'Play'}</button><label className="check"><input type="checkbox" checked={click} onChange={(e) => setClick(e.target.checked)} />Click on every beat</label><span ref={clock} className="clock" />
-        <span className="grow" /><button onClick={() => jump(song.first)}>Start</button><button onClick={() => jump(song.ms / 2)}>Middle</button><button onClick={() => jump(song.ms - 15000)}>End</button>
-        <label className="zoom"><span>Zoom</span><input type="range" min="-7" max="0" step="0.1" value={Math.log2(zoom)} onChange={(e) => { const z = 2 ** e.target.value, el = box.current, mid = (el.scrollLeft + el.clientWidth / 2) / zoom; setZoom(z); requestAnimationFrame(() => { el.scrollLeft = mid * z - el.clientWidth / 2; }); }} /></label></div>
-      <div className="wave-box" ref={box} onClick={(e) => player.seek((e.clientX - box.current.getBoundingClientRect().left + box.current.scrollLeft) / zoom)}>
-        <div style={{ width: wide }}><Wave audio={sound} song={song} pxPerMs={zoom} left={view.left} width={view.width} height={110} /><i ref={head} className="playhead" /></div>
-      </div>
-      {!song.mp3 ? <p className="soft">To hear and see this song, <button className="link" onClick={attach}>choose its MP3 file</button>. It is not needed for the show.</p> : waiting ? <p className="soft">Reading the song…</p> : <p className="soft">Bright lines are the start of a bar. They should sit on the kick drum at the start, in the middle and at the end. Click in the picture to listen from there.</p>}
-      <div className="row">
-        <NumberField label="Tempo" value={song.bpm} min={40} max={250} step={0.001} onChange={setBpm} suffix="bpm" />
-        <div className="buttons"><button onClick={() => setBpm(song.bpm / 2)} disabled={song.bpm < 80}>Half</button><button onClick={() => setBpm(song.bpm * 2)} disabled={song.bpm > 125}>Double</button></div>
-        <NumberField label="First beat" value={song.first} min={1} max={Math.floor(song.ms / 2)} onChange={setFirst} suffix="ms" />
-        <div className="buttons"><button onClick={() => setFirst(song.first - 5)}>Earlier</button><button onClick={() => setFirst(song.first + 5)}>Later</button><button onClick={() => setFirst(song.first >= beat ? song.first - beat : song.first + 3 * beat)}>One beat back</button><button onClick={() => setFirst(song.first + beat)}>One beat on</button></div>
-        {sound && <button onClick={() => { const b = sound.beat(); if (b) update({ ...b, found: true }); }}>Find again</button>}
-      </div>
-    </section>
-  </>;
+function Row({ row, i, press, doc, setPicking, remove, picking }) {
+  const own = doc.shows.find((s) => s.song && s.song === row.guid), started = own && isEmpty(own), [icon, word] = started ? ['none', 'Empty show'] : MARKS[row.state], id = `row-${i}`;
+  return <div className="song" role="listitem" data-i={i} style={{ top: i * ROW }}>
+    <button className="open" data-key={row.key} onClick={() => press(row)}><b>{row.title}</b><span>{row.artist}</span><i>{row.bpm ? `${Math.round(row.bpm)} bpm` : ''}</i><i>{row.ms ? time(row.ms) : ''}</i><em className={`mark ${row.state}`}><Icon n={icon} size={16} />{word}{row.state === 'show' && !row.there && <small>· File missing</small>}</em>{row.unsaved && <small className="unsaved" title="Not saved yet">Not saved</small>}</button>
+    {(row.state === 'show' || own) && !picking && <><button className="icon" aria-label={`More for ${row.title}`} popoverTarget={id} style={{ anchorName: `--${id}` }}><Icon n="more" size={18} /></button>
+      <div id={id} popover="auto" className="menu at" style={{ positionAnchor: `--${id}` }} onClick={(e) => e.currentTarget.hidePopover()}>{own && !own.from && <button onClick={() => setPicking({ show: own, move: false })}>Copy show to another song</button>}<button className="bad" onClick={() => remove(row)}>Remove show</button></div></>}
+  </div>;
 }

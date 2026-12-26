@@ -1,6 +1,7 @@
 # The files on the stick
 
-Checked against a real SoundSwitch 2.11 project: all 129 shows and the list of 123,301 songs can be read and written back byte for byte.
+Checked against a real SoundSwitch 2.11 project: all 129 `.ssfile` files and the list of 123,301 songs can be read and written back byte for
+byte. Only one of those files is the show of a song. The other 128 are automatic patterns, `SSAutoLoop<n>`, for songs without a show.
 "Unknown" means just that.
 
 ```
@@ -14,8 +15,24 @@ SoundSwitch/<name>.ssproj/
   {ID}.ssa                             encrypted song analysis. Not needed and never touched
   SoundSwitchAutoLoops.bin, …Ex.bin    the list of those patterns: 4 banks of 32
   recordable/, automation_presets/     buttons and MIDI. Not written by us
-Engine Library/                        Denon's own music library. It does not mention the shows
+SoundSwitch/<name>.djlights/           from our app, not from SoundSwitch, see below
+  project.json                         stages, parts of songs, looks and beat effects
+  originals/<hash>.ssfile              shows as SoundSwitch made them, before our app changed them
+Engine Library/                        Denon's own music library, often with the music in Music/. It does not mention the shows
 ```
+
+## What our app adds
+
+SoundSwitch has no place for stages, parts, looks and beat effects. The app keeps them in `<name>.djlights/`, **beside** the project and never
+inside it. `project.json` has a version number and the ID of the project, so the two still belong together after a new name. Without the folder
+the shows play just the same, and the app shows them as blocks. That SoundSwitch and the Denon do not mind the folder is **not proven yet**.
+
+While the app saves there is a small file `.djlights-saving` at the top of the location. It has the number of that save. When a save is cut off it
+stays, and tells the app which backup belongs to it, also when the stick comes back under another name. The app takes it away itself.
+When another Mac saves on top of a cut-off save, the file also remembers that (`over`: the folders written since), so that the first Mac only puts
+back what nobody has touched. Folders that are links are never written into or copied, because they can lead out of the location.
+
+Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.
 
 ## How a song finds its show
 

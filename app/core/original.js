@@ -6,7 +6,9 @@
 // Positions, movements and saved switches become ordinary blocks. Only what was changed is written anew.
 // The window uses this file too.
 import { compareGuids } from '../../poc/vendor/ss-designer/io.ts';
-import { argb, beatClock, commonTracks, EXTRA, INTENSITY, isEvent, isLook, lightKeys, shapeOf } from './timeline.js';
+import { argb, beatClock, commonTracks, cutColours, cutKeys, cutStrobes, EXTRA, INTENSITY, isEvent, isLook, levelAt, lightKeys, mix, shapeOf, tracksOf } from './timeline.js';
+
+export { levelAt };
 
 const [MAIN] = commonTracks([], { main: true });
 const PART = 32; // beats: 8 bars
@@ -22,31 +24,9 @@ export function timing(show) {
   return { first, bpm, end, clock: beatClock(show.tempo), beat: (t) => Math.max(0, (t - first) * bpm / 60000), last: Math.floor((end - first) * bpm / 60000 * 2) / 2 };
 }
 
-// Points, colours and stretches between two moments
-export function levelAt(keys, t) {
-  let lo = -1, hi = keys.length;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (keys[m].t <= t) lo = m; else hi = m; }
-  const a = keys[Math.max(0, lo)], b = keys[lo + 1];
-  if (!a) return 0;
-  return lo < 0 || !b || b.t === a.t ? a.level : Math.round(a.level + (b.level - a.level) * (t - a.t) / (b.t - a.t));
-}
-function cutKeys(keys, a, z) {
-  if (!keys.length || z <= a) return [];
-  const out = keys.filter((k) => k.t >= a && k.t < z);
-  if (out[0]?.t !== a) out.unshift({ t: a, level: levelAt(keys, a) });
-  if (z !== Infinity && out.at(-1).t < z - 1) out.push({ t: z - 1, level: levelAt(keys, z - 1) });
-  return out;
-}
-const mix = (a, b, x) => (x <= 0 ? a : x >= 1 ? b : [24, 16, 8, 0].reduce((n, s) => (n + Math.round(((a >>> s) & 255) * (1 - x) + ((b >>> s) & 255) * x) * 2 ** s), 0));
 const cutSpans = (list, a, z) => (list ?? []).filter((s) => s.end > a && s.start < z).map((s) => ({ ...s, start: Math.max(s.start, a), end: Math.min(s.end, z) }));
-const place = (s, t) => (t - s.start) / (s.end - s.start || 1);
-const cutColours = (list, a, z) => (list ?? []).filter((c) => c.end > a && c.start < z).map((c) => {
-  const start = Math.max(c.start, a), end = Math.min(c.end, z), x = place(c, start), y = place(c, end);
-  return { start, end, from: mix(c.from, c.to, x), fromExtra: mix(c.fromExtra, c.toExtra, x), to: mix(c.from, c.to, y), toExtra: mix(c.fromExtra, c.toExtra, y) };
-});
 /** The same, with black where there is no colour. */
 const coloursOrBlack = (list, a, z) => { const have = cutColours(list, a, z); return [...have, ...without([[a, z]], union(have.map((c) => [c.start, c.end]))).map(([start, end]) => ({ start, end, from: 0xff000000, fromExtra: 0, to: 0xff000000, toExtra: 0 }))].sort((x, y) => x.start - y.start); };
-const cutStrobes = (list, a, z) => (list ?? []).filter((c) => c.end > a && c.start < z).map((c) => { const start = Math.max(c.start, a), end = Math.min(c.end, z), at = (t) => c.from + (c.to - c.from) * place(c, t); return { ...c, start, end, from: at(start), to: at(end) }; });
 const shift = (list, d) => (d ? list.map((x) => ({ ...x, ...('t' in x ? { t: x.t + d } : { start: x.start + d, end: x.end + d }) })) : list);
 const union = (spans) => { const out = []; for (const [a, z] of spans.filter(([a, z]) => z > a).sort((x, y) => x[0] - y[0])) if (out.length && a <= out.at(-1)[1]) out.at(-1)[1] = Math.max(out.at(-1)[1], z); else out.push([a, z]); return out; };
 /** What is left of `spans` without `holes`. */
@@ -67,10 +47,12 @@ function coloursIn(colours) {
 /** The colours an original part is made of, before any exchange. */
 export const originalColours = (show, venue, block) => { const { clock, end, last } = timing(show), from = clock(block.src.at), to = block.src.at + block.to - block.from >= last ? end : clock(block.src.at + block.to - block.from); return coloursIn((rowOf(show, venue, block.src.track)?.colours ?? []).filter((c) => c.end > from && c.start < to)); };
 
+/** Dark from `a` to `z`. With one point only, it would get brighter all the way to the next one. */
+const darkKeys = (a, z) => (z - a > 1 ? [{ t: a, level: 0 }, { t: z - 1, level: 0 }] : [{ t: a, level: 0 }]);
 /** What a block does, in song time: points, colours, where the light leaves Main, and strobe. */
 export function contentOf(show, venue, block, track) {
   const { clock, end, last } = timing(show), a = clock(block.from), z = block.to >= last ? end : clock(block.to), whole = [{ start: a, end: z }];
-  if (block.move === 'off') return { a, z, keys: [{ t: a, level: 0 }], active: whole, colours: [], strobes: [] };
+  if (block.move === 'off') return { a, z, keys: darkKeys(a, z), active: whole, colours: [], strobes: [] };
   if (block.move !== 'original') { const own = lightKeys([block], clock, end, track); return { a, z, keys: cutKeys(own.keys, a, z), active: whole, colours: cutColours(own.colours, a, z), strobes: cutStrobes(own.strobes, a, z) }; }
   const r = rowOf(show, venue, block.src.track), d = a - clock(block.src.at), from = a - d, to = Math.min(z - d, end), scale = (block.level ?? 100) / 100;
   if (!r) throw new Error('A part of the original show was not found any more');
@@ -83,6 +65,11 @@ export function contentOf(show, venue, block, track) {
     strobes: shift(cutStrobes(r.strobes, from, to), d),
   };
 }
+
+/** The rows of the timeline for an opened show: everything that has a row in it. */
+export const editable = (lights, show, venue) => { const rows = new Set(show.venues.find((v) => v.guid === venue)?.rows.map((r) => r.id)), own = tracksOf(lights).filter((t) => rows.has(t.row)); return [...commonTracks(own, { main: true, cues: true }), ...own]; };
+/** Those a block may be on: the ones it was opened with, and every switch and value. `from` is what the show says about its original. */
+export const usable = (tracks, from) => tracks.filter((t) => from.tracks.includes(t.id) || ['relay', 'value'].includes(t.kind));
 
 /** The original as blocks. A light only gets blocks where it does not follow Main. */
 export function partsOf(show, venue, tracks) {
@@ -115,7 +102,7 @@ function extraParts(show, venue, t) {
     const list = t.kind === 'cue' ? show.cues : r?.positions?.at ?? [], names = new Map((t.kind === 'cue' ? show.cuePresets : r?.positions?.presets ?? []).map((p) => [p.index, p.guid])), times = [...new Set(list.map((x) => x.t))].sort((a, b) => a - b);
     times.forEach((at, i) => {
       const ids = list.filter((x) => x.t === at).map((x) => names.get(x.index)), from = beat(at), to = Math.min(from + 0.5, last, i + 1 < times.length ? beat(times[i + 1]) : last);
-      if (to - from > 0.01 && ids.every(Boolean)) out.push({ a: at, z: at, block: { id: `${t.id}@${at}`, track: t.id, from, to, ...(t.kind === 'cue' ? { cue: ids } : { position: ids.at(-1) }) } });
+      if (to - from > 0.01 && ids.every(Boolean)) out.push({ a: at, z: at, block: { id: `${t.id}@${at}`, track: t.id, from, to, ...(t.kind === 'cue' ? { cue: ids, was: { from, cue: ids } } : { position: ids.at(-1) }) } });
     });
   } else if (t.kind === 'position') {
     const at = r?.positions?.at ?? [], names = new Map((r?.positions?.presets ?? []).map((p) => [p.index, p.guid]));
@@ -176,7 +163,9 @@ function applyExtras(show, source, venue, tracks, blocks, start, stop, order) {
   return { ...show, main: all(show.main), venues: show.venues.map((v) => ({ ...v, rows: v.rows.map(all) })) };
 }
 
-const mark = (b) => JSON.stringify([b.track, b.from, b.to, b.move, b.src?.track, b.src?.at, b.level ?? 100, Object.entries(b.swap ?? {}).sort(), b.move === 'original' ? 0 : [b.every, b.colours, b.blend, b.strobe]]);
+const mark = (b) => JSON.stringify([b.track, b.from, b.to, b.move, b.src?.track, b.src?.at, b.level ?? 100, Object.entries(b.swap ?? {}).sort(), b.move === 'original' ? 0 : [b.every, b.colours, b.blend, b.strobe, b.low, b.whole]]);
+/** A piece of the original that is where it always was. Cutting it off from the rest changes nothing. */
+const still = (b) => b.move === 'original' && b.src.track === b.track && Math.abs(b.src.at - b.from) < 1e-6 && (b.level ?? 100) === 100 && !Object.keys(b.swap ?? {}).length;
 
 /** One layer of a row: the old list outside `regions`, the new pieces inside. */
 function layer(list, regions, pieces, cut) {
@@ -186,7 +175,7 @@ function layer(list, regions, pieces, cut) {
 const setKeys = (r, keys, zero) => { const at = r.lanes.findIndex((l) => l.attr === INTENSITY); return r.lanes.map((l, i) => (i === at ? { ...l, ...(zero ? { fallback: 0 } : {}), keys } : l)); };
 
 function rewrite(r, regions, contents) {
-  const dark = without(regions, contents.map((c) => [c.a, c.z])).flatMap(([a, z]) => (z - a > 1 ? [{ t: a, level: 0 }, { t: z - 1, level: 0 }] : [{ t: a, level: 0 }]));
+  const dark = without(regions, contents.map((c) => [c.a, c.z])).flatMap(([a, z]) => darkKeys(a, z));
   const all = (n) => contents.flatMap((c) => c[n]);
   return {
     ...r, lanes: setKeys(r, layer(keysOf(r), regions, [...dark, ...all('keys')], cutKeys), regions[0][0] === 0),
@@ -206,8 +195,12 @@ export function applyBlocks(show, venue, tracks, blocks, order) {
   const changed = new Map(all.flatMap((t) => {
     const was = before.filter((b) => b.track === t.id), now = blocks.filter((b) => b.track === t.id), old = new Set(was.map(mark)), next = new Set(now.map(mark)), sorted = [...now].sort((a, b) => a.from - b.from);
     if (sorted.some((b, i) => !(b.from >= 0 && b.to > b.from) || (i && b.from < sorted[i - 1].to - 1e-6))) throw new Error(`${t.name}: two blocks are on top of each other`);
-    const fresh = now.filter((b) => !old.has(mark(b))), regions = union([...was.filter((b) => !next.has(mark(b))), ...fresh].map((b) => [start(b), stop(b)]));
-    return regions.length ? [[t.id, { regions, contents: fresh.map((b) => contentOf(show, venue, b, t)) }]] : [];
+    const fresh = now.filter((b) => !old.has(mark(b)) && !still(b)), regions = without(union([...was.filter((b) => !next.has(mark(b))), ...fresh].map((b) => [start(b), stop(b)])), now.filter(still).map((b) => [start(b), stop(b)]));
+    if (!regions.length) return [];
+    const contents = fresh.map((b) => contentOf(show, venue, b, t));
+    // Where a hazer or laser had a block and has none any more, it is off. Otherwise it would follow Main there.
+    if (t.risky) contents.push(...without(regions, contents.map((c) => [c.a, c.z])).map(([a, z]) => ({ a, z, keys: darkKeys(a, z), active: [{ start: a, end: z }], colours: [], strobes: [] })));
+    return [[t.id, { regions, contents }]];
   }));
   const extras = (s) => applyExtras(s, show, venue, tracks, blocks, start, stop, order);
   if (!changed.size) return extras(show);
@@ -231,8 +224,9 @@ export function applyBlocks(show, venue, tracks, blocks, order) {
   return extras({ ...show, venues, main: main ? rewrite(show.main, main.regions, main.contents) : show.main });
 }
 
+const share = (s, t) => (t - s.start) / (s.end - s.start || 1);
 /** The colour at a moment, or black. */
-export const colourAt = (colours, t) => { const c = colours.find((s) => s.start <= t && t < s.end); return { colour: c ? mix(c.from, c.to, place(c, t)) : 0, extra: c ? mix(c.fromExtra, c.toExtra, place(c, t)) : 0 }; };
+export const colourAt = (colours, t) => { const c = colours.find((s) => s.start <= t && t < s.end); return { colour: c ? mix(c.from, c.to, share(c, t)) : 0, extra: c ? mix(c.fromExtra, c.toExtra, share(c, t)) : 0 }; };
 
 /** What a light really does at a moment: its own row first, then its group, then Main. */
 export function lookAt(show, venue, id, t) {
