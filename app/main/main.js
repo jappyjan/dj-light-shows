@@ -9,7 +9,7 @@ import { lookAt, newPlace, openPlace, ownForCopy, savePlace } from '../core/loca
 import { forStick, readTags } from '../core/mp3.js';
 import { pictureOf, rangesOf } from '../core/picture.js';
 import { exportTo, newProject, openShow, originalOf, previewShow, withPositions } from '../core/project.js';
-import { backups, hashOf, SaveError } from '../core/saving.js';
+import { backups, hashOf, plainly, repairAll, SaveError } from '../core/saving.js';
 import { applyLights, describeCues, emptySetup } from '../core/setup.js';
 
 let window = null, leaving = false;
@@ -21,6 +21,8 @@ const writeJson = (file, value) => { fs.writeFileSync(`${file}.new`, JSON.string
 const workFile = (key) => { if (!/^[0-9A-F-]{36}$/.test(key)) throw new Error('Unknown project'); return path.join(own('projects'), `${key}.json`); };
 const settings = (more) => { const file = path.join(own(), 'app.json'), all = { ...readJson(file), ...more }; if (more) writeJson(file, all); return all; };
 const store = (location) => (key) => backups(path.join(own('backups'), key), location);
+/** Before anything in a location is read or written: puts saves right that were cut off. Says whether there was one. */
+const mend = (location) => { let done = null; try { done = location && repairAll(own('backups'), location); } catch (e) { throw plainly(e, location); } if (done && now?.seen && now.location === location) for (const [file, hash] of Object.entries(done)) { const n = path.basename(file), mine = path.dirname(path.join(location, file)); if (mine === now.dir) now.seen[n] = hash; else if (n === 'project.json' && mine === now.dir.replace(/\.ssproj$/i, '.djlights')) now.seen.own = hash; } return !!done; };
 const tell = (what, value) => { if (window && !window.isDestroyed()) window.webContents.send(what, value); };
 const pick = async (options) => { const r = await dialog.showOpenDialog(window, options); return r.canceled ? null : r.filePaths; };
 const pickFolder = async (options) => (await pick({ properties: ['openDirectory', 'createDirectory'], ...options }))?.[0] ?? null;
@@ -34,7 +36,7 @@ function originalFile(from) {
   return fs.readFileSync(mine);
 }
 
-const keep = (doc, dirty) => { now.dirty = dirty; now.name = doc.name; writeJson(workFile(now.key), { format: 2, name: doc.name, dir: now.dir, location: now.location, seen: now.seen, dirty, doc }); };
+const keep = (doc, dirty) => { now.dirty = dirty; now.drop = false; now.name = doc.name; writeJson(workFile(now.key), { format: 2, name: doc.name, dir: now.dir, location: now.location, seen: now.seen, dirty, doc }); };
 const about = () => ({ key: now.key, name: now.name, location: now.location, dir: now.dir, saved: !!now.dir, cues: now.base ? describeCues(now.base.setup) : [], songs: now.base?.songs.length ?? 0 });
 
 /** Looks for the music in the location while the person is already working. */
@@ -51,11 +53,18 @@ async function look() {
   tell('library', { scanning: false, found: files.length });
 }
 
+/** Changes that the person did not want to save go away only now, when something else really opens. A project that was never saved is put aside, not deleted. */
+function letGo() {
+  if (!now?.drop) return;
+  now.drop = false;
+  if (now.dir) writeJson(workFile(now.key), { ...readJson(workFile(now.key)), dirty: false }); else fs.renameSync(workFile(now.key), legacyName(now.key));
+}
 /** Opens a project folder. Work from last time that was not saved is there again. `old` is what the first version of the app kept. */
-function use(dir, location, old = null) {
-  let o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old }), notes = [...o.notes];
-  // A save that was cut off is put right first.
-  if (store(location)(o.key).repair()) { o = openPlace(dir, location, { old }); notes = ['The last save was cut off. Everything is as it was before', ...o.notes]; }
+function use(dir, location, old = null, mended = false) {
+  const cut = mend(location) || mended;
+  there(dir);
+  const o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old });
+  letGo();
   const work = readJson(workFile(o.key));
   // Bringing an old version's work along counts as not saved: it is only in the app so far.
   const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null, dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
@@ -64,17 +73,20 @@ function use(dir, location, old = null) {
   keep(doc, dirty);
   settings({ last: o.key });
   look();
-  return { doc, saved: dirty ? (mine ? o.doc : saved) : doc, dirty, about: about(), notes: mine ? ['Your unsaved changes are still here'] : notes };
+  return { doc, saved: dirty ? (mine ? o.doc : saved) : doc, dirty, about: about(), notes: mine ? [cut ? 'The last save was cut off. Nothing is lost, your changes are still here' : 'Your unsaved changes are still here'] : cut ? ['The last save was cut off. Everything is in order again', ...o.notes] : o.notes };
 }
 function useNew(doc, location = null, dirty = true) {
+  letGo();
   now = { key: doc.id, dir: null, location, base: null, seen: null, name: doc.name, dirty };
   keep(doc, dirty); settings({ last: doc.id }); look();
   return { doc, saved: null, dirty: true, about: about(), notes: [] };
 }
 /** What a person chose: one project is opened at once, several have to be chosen from, and where there is none a new one can be made. */
 function openFolder(folder) {
-  const { location, projects } = lookAt(folder);
-  if (projects.length === 1) return use(projects[0].dir, location);
+  let { location, projects } = lookAt(folder);
+  const mended = mend(location);
+  if (mended && fs.existsSync(folder)) ({ location, projects } = lookAt(folder));
+  if (projects.length === 1) return use(projects[0].dir, location, null, mended);
   return projects.length ? { choose: projects, location } : { none: true, location };
 }
 const legacyName = (key) => `${workFile(key).slice(0, -5)}.old`;
@@ -93,13 +105,19 @@ const there = (dir) => { if (!fs.existsSync(dir)) throw new SaveError('missing',
 function songFrom(file, wanted) {
   if (path.extname(file).toLowerCase() !== '.mp3') throw new Error(`“${path.basename(file)}” is not an MP3`);
   const data = fs.readFileSync(file), tags = readTags(data), title = tags.title || path.basename(file, path.extname(file)), artist = tags.artist || 'Unknown';
-  const { guid } = forStick(data, { title, artist }, wanted), known = now.base?.songs.find((s) => s.guid === guid);
+  let guid;
+  try { ({ guid } = forStick(data, { title, artist }, wanted)); } catch (e) { throw new Error(/not look like/.test(e.message) ? `“${path.basename(file)}” is not a working MP3` : `“${path.basename(file)}”: ${e.message}`); }
+  // A song of the list without an ID can be meant with its whole path.
+  const entry = !wanted && !tags.id && now.library?.entryAt(file);
+  if (entry) return { guid, title: entry.title || title, artist: entry.artist || artist, mp3: file, tagged: false, listed: true, entry: entry.from, bpm: entry.bpm, first: entry.first, ms: entry.ms, steady: entry.steady };
+  const known = now.base?.songs.find((s) => s.guid === guid);
   return { guid, title, artist, mp3: file, tagged: !!tags.id, ...(known ? { listed: true, title: known.title || title, artist: known.artist || artist, bpm: known.beats[0]?.bpm ?? known.bpm, first: Math.max(1, Math.round((known.beats[0]?.first ?? 0) * 1000)), ms: known.ms } : {}) };
 }
 const mp3s = { filters: [{ name: 'MP3', extensions: ['mp3'] }] };
 const readAll = (files) => { const songs = [], wrong = []; for (const f of files) try { songs.push(songFrom(f)); } catch (e) { wrong.push(e.message); } return { songs, wrong }; };
 
 function saveNow(doc, { force = false } = {}) {
+  mend(now.location);
   const r = savePlace({ doc, dir: now.dir, location: now.location, seen: now.seen, before: now.base, force, originalFile, store: store(now.location) }), first = now.key !== r.key, old = now.key;
   Object.assign(now, { base: r.base, seen: r.seen, key: r.key });
   const listed = new Set(r.base.songs.map((s) => s.guid));
@@ -110,24 +128,39 @@ function saveNow(doc, { force = false } = {}) {
   if (!r.unchanged) look();
   return { doc: next, about: about(), unchanged: r.unchanged, report: r.report };
 }
+/** Where somebody wanted to save last, to try another name there. */
+let tried = null;
+/** A complete copy that can be written to, even when what it is made from cannot. */
+function copyAll(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const n of fs.readdirSync(from)) {
+    const a = path.join(from, n), b = path.join(to, n), s = fs.statSync(a);
+    if (s.isDirectory()) copyAll(a, b); else { fs.writeFileSync(b, fs.readFileSync(a)); fs.utimesSync(b, s.atime, s.mtime); }
+  }
+}
 /** Saves under a name in a place where it was not before. An opened project is copied completely first, then saved there. */
 function saveTo(doc, location, name) {
+  tried = location;
+  mend(location);
   const dir = newPlace(location, name), before = { ...now }, from = now.dir;
   if (from) there(from);
   try {
     if (from) {
       const temp = `${dir}.new`;
       fs.rmSync(temp, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dir), { recursive: true });
-      try { fs.cpSync(from, temp, { recursive: true, preserveTimestamps: true }); fs.renameSync(temp, dir); } catch (e) { fs.rmSync(temp, { recursive: true, force: true }); throw e; }
+      try { copyAll(from, temp); fs.renameSync(temp, dir); } catch (e) { fs.rmSync(temp, { recursive: true, force: true }); throw e; }
       const o = openPlace(dir, location);
       Object.assign(now, { dir, location, base: o.base, seen: o.seen, key: o.key });
     } else Object.assign(now, { dir, location, seen: null });
-    return saveNow(doc);
+    const r = saveNow(doc), old = from && readJson(workFile(before.key));
+    // The changes are in the copy now, so the project they were made in is as it was saved.
+    if (old && before.key !== now.key) writeJson(workFile(before.key), { ...old, dirty: false });
+    return r;
   } catch (e) {
     now = before;
     // Only what was just made here goes away again.
-    if (from) fs.rmSync(dir, { recursive: true, force: true });
-    throw e;
+    if (from) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* The place is not there any more */ }
+    throw plainly(e, location);
   }
 }
 
@@ -144,11 +177,11 @@ const actions = {
   open: async (folder = null) => { const dir = folder ?? await pickFolder({ message: 'Choose a stick, a music folder or a SoundSwitch project', buttonLabel: 'Open' }); return dir ? openFolder(dir) : null; },
   openProject: (dir, location) => use(dir, location),
   openRecent: (id) => openWork(id),
-  close: () => { now = null; settings({ last: null }); receiver.stop(); },
-  /** Forgets what was not saved. A project that was never saved is put aside, not deleted. */
-  discard: () => { if (!now) return; if (now.dir) writeJson(workFile(now.key), { ...readJson(workFile(now.key)), dirty: false }); else fs.renameSync(workFile(now.key), legacyName(now.key)); settings({ last: now.dir ? now.key : null }); },
+  close: () => { letGo(); now = null; settings({ last: null }); receiver.stop(); },
+  /** The person does not want to save. Nothing is thrown away before something else opens, because they can still change their mind. */
+  discard: () => { if (now) now.drop = true; },
   reload: () => { const { dir, location, key } = now; there(dir); fs.rmSync(workFile(key), { force: true }); return use(dir, location); },
-  leave: () => { leaving = true; window.close(); },
+  leave: () => { if (now?.drop) { letGo(); settings({ last: now.dir ? now.key : null }); } leaving = true; window.close(); },
   keep: (doc, dirty) => { if (now) keep(doc, dirty); },
 
   save: async (doc, options = {}) => {
@@ -156,7 +189,8 @@ const actions = {
     const location = now.location ?? await pickFolder({ message: 'Where should this project go? Choose the stick or your music folder', buttonLabel: 'Save here' });
     return location ? saveTo(doc, lookAt(location).location, doc.name) : null;
   },
-  saveAs: async (doc, name) => { const location = await pickFolder({ defaultPath: now.location ?? undefined, message: 'Where should it go? Choose the stick or your music folder', buttonLabel: 'Save here' }); return location ? saveTo(doc, lookAt(location).location, name) : null; },
+  /** `again`: in the same place as before, because the name was taken there. */
+  saveAs: async (doc, name, again = false) => { const location = again ? tried : await pickFolder({ defaultPath: now.location ?? undefined, message: 'Where should it go? Choose the stick or your music folder', buttonLabel: 'Save here' }); return location ? saveTo(doc, lookAt(location).location, name) : null; },
   export: async (doc) => {
     const where = await pickFolder({ defaultPath: app.getPath('desktop'), buttonLabel: 'Create here', message: 'Where should the copy go?' });
     if (!where) return null;
@@ -168,7 +202,7 @@ const actions = {
     return exportTo(full, out, originalFile, ownForCopy(full, now.base, originalFile));
   },
   backups: () => (now.dir ? store(now.location)(now.key).list().filter((b) => !b.start) : []),
-  restore: (id) => { there(now.dir); const { dir, location, key } = now; store(location)(key).restore(id); fs.rmSync(workFile(key), { force: true }); return use(dir, location); },
+  restore: (id) => { there(now.dir); mend(now.location); const { dir, location, key } = now; try { store(location)(key).restore(id); } catch (e) { throw plainly(e, location); } fs.rmSync(workFile(key), { force: true }); return use(dir, location); },
   reveal: (file = null) => shell.showItemInFolder(file ?? now.dir ?? now.location),
 
   songs: (what, doc) => ({ ...now.library.page({ ...what, doc }), scanning: !!now.scanning }),
@@ -190,7 +224,7 @@ const actions = {
     const file = (await pick({ properties: ['openFile'], ...mp3s }))?.[0];
     if (!file) return null;
     const s = songFrom(file, guid ?? undefined);
-    if (guid && s.guid !== guid) throw new Error('This MP3 belongs to another song. Choose the right one');
+    if (guid ? s.guid !== guid : s.listed || now.base?.guids.has(s.guid)) throw new Error('This MP3 belongs to another song. Choose the right one');
     return s;
   },
   readSong: (file) => { if (path.extname(file).toLowerCase() !== '.mp3') throw new Error('Only MP3 files can be played'); if (!fs.existsSync(file)) throw new Error('The music file is not there any more'); return fs.readFileSync(file); },

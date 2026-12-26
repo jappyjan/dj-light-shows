@@ -35,7 +35,7 @@ export function buildShow({ setup, lights, blocks, song, projectId }) {
   };
   if ([show.main, ...show.venues.flatMap((v) => v.rows)].some((r) => r.shapes?.length)) show.ending = endingFor(mainVenue(setup).name);
   const file = Buffer.from(writeScript(show));
-  if (!isDeepStrictEqual(readScript(file), show)) throw new Error('The show does not read back the same, so it was not written');
+  if (!isDeepStrictEqual(readScript(file), show)) throw new Error('The show did not come out right, so nothing was saved. Your work is kept');
   return { file, setup, show };
 }
 

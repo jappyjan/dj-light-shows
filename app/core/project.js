@@ -31,11 +31,11 @@ export const projectId = (data) => { try { return /[0-9A-F-]{36}/i.exec(JSON.par
 export function openBase(folder, before = null) {
   const found = findProjects(folder);
   if (found.length > 1) throw new Error(`There is more than one project here. Choose one of these folders itself:\n${found.map((d) => path.basename(d)).join('\n')}`);
-  const [dir] = found, read = (n) => fs.readFileSync(path.join(dir, n)), setupFile = read(SETUP), songFile = read(SONGS);
-  const setup = readSetup(setupFile);
+  const [dir] = found, read = (n) => fs.readFileSync(path.join(dir, n)), whole = (go) => { try { return go(); } catch (e) { if (e.code && e.code !== 'ENOENT') throw e; const x = new Error(/version \d+ is not known/.test(e.message) ? 'This project is from a SoundSwitch version that this app does not know yet' : 'This project is damaged or not complete. Use a copy of it that works'); x.cause = e; throw x; } };
+  const [setupFile, songFile] = whole(() => [read(SETUP), read(SONGS)]), setup = whole(() => readSetup(setupFile));
   if (!writeSetup(setup).equals(setupFile)) throw new Error('The light setup of this project has parts that are not understood yet, so it cannot be opened safely');
   const shows = new Set(fs.readdirSync(dir).flatMap((n) => /^\{([0-9A-F-]{36})\}\.ssfile$/i.exec(n)?.[1].toUpperCase() ?? []));
-  const list = before?.songFile.equals(songFile) ? before.songs : readSongList(songFile), own = path.join(dir, '.ssproj');
+  const list = before?.songFile.equals(songFile) ? before.songs : whole(() => readSongList(songFile)), own = path.join(dir, '.ssproj');
   return { dir, id: fs.existsSync(own) ? projectId(fs.readFileSync(own, 'utf8')) : null, name: path.basename(dir, '.ssproj'), setup, setupFile, songFile, guids: shows, songs: list.map((s) => (s.hasShow === shows.has(s.guid) ? s : { ...s, hasShow: shows.has(s.guid) })) };
 }
 
@@ -94,10 +94,10 @@ const listEntry = (s, file) => ({ guid: s.guid, title: s.title, artist: s.artist
 /** Reads a written setup back in two ways: with our own reader and with the one of ss-designer, which knows nothing of ours. */
 function checkSetup(file, lights) {
   const again = readSetup(file), v = mainVenue(again), other = readVenues(file).find((x) => x.guid === v.guid);
-  if (!writeSetup(again).equals(file) || plain(describe(again)) !== plain(lights)) throw new Error('The light setup does not read back the same, so nothing was written');
+  if (!writeSetup(again).equals(file) || plain(describe(again)) !== plain(lights)) throw new Error('The light setup did not come out right, so nothing was saved. Your work is kept');
   for (const l of lights) for (const p of l.parts) {
     const f = other.fixtures.find((x) => x.row === p.row);
-    if (other.complete && f?.address !== l.address) throw new Error(`${l.name} does not read back the same, so nothing was written`);
+    if (other.complete && f?.address !== l.address) throw new Error(`${l.name} did not come out right, so nothing was saved. Your work is kept`);
   }
 }
 /** Relays, hazers, lasers and other things have the same numbers in the file, so what they are cannot be read back. */
@@ -177,7 +177,7 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
     if (hashOf(data) !== s.from.hash) throw new Error('the original is not the one that was opened. Open it again');
     if (changed === show && now && hashOf(now) === s.from.hash) return report.push(`The SoundSwitch show of "${s.name}" is not changed`);
     const file = changed === show ? data : Buffer.from(writeScript(changed));
-    if (!isDeepStrictEqual(readScript(file), changed)) throw new Error('the show does not read back the same, so nothing was written');
+    if (!isDeepStrictEqual(readScript(file), changed)) throw new Error('the show did not come out right, so nothing was saved. Your work is kept');
     if (!now || !file.equals(now)) inProject[`{${s.from.guid}}.ssfile`] = file;
     report.push(`The SoundSwitch show of "${s.name}" has your changes`);
     if (now && hashOf(now) !== s.from.hash && !file.equals(now) && !location) report.push(`The show of "${s.name}" was also changed outside this app since you opened it. Yours takes its place`);

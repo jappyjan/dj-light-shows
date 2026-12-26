@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsIn } from '../../poc/src/project.js';
+import { safeName } from './mp3.js';
 import { buildFiles, openBase, openedProject, withPositions } from './project.js';
 import { hashOf, SaveError } from './saving.js';
 import { guidFrom } from './setup.js';
@@ -36,13 +37,17 @@ function readOwn(folder) {
   const file = path.join(folder, 'project.json');
   if (!fs.existsSync(file)) return null;
   let own;
-  try { own = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error('The app’s own file of this project is damaged. Restore a backup'); }
-  if (own.format > FORMAT) throw new Error('This project was saved by a newer version of this app. Update the app first');
+  try { own = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { own = null; }
+  if (own?.format > FORMAT) throw new Error('This project was saved by a newer version of this app. Update the app first');
+  if (!Array.isArray(own?.doc?.songs) || !Array.isArray(own.doc.shows)) throw new SaveError('damaged', 'The app’s own file of this project is damaged');
   return { ...own, folder };
 }
 /** The app's own data of a project: beside it, or under an old name of the same project. */
 function findOwn(base) {
-  const mine = ownFolder(base.dir), fits = (o) => o && (!base.id || !o.id || o.id === base.id), own = readOwn(mine);
+  const mine = ownFolder(base.dir), fits = (o) => o && (!base.id || !o.id || o.id === base.id);
+  let own = null;
+  // The project itself is fine without it, so a damaged one must not be in the way.
+  try { own = readOwn(mine); } catch (e) { if (e.code !== 'damaged') throw e; return { damaged: true }; }
   if (fits(own)) return own;
   if (!base.id) return null;
   const up = path.dirname(base.dir), others = fs.readdirSync(up).filter((n) => /\.djlights$/i.test(n) && path.join(up, n) !== mine).map((n) => { try { return readOwn(path.join(up, n)); } catch { return null; } }).filter((o) => o?.id === base.id);
@@ -68,7 +73,8 @@ const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !
  * our version stays as a show without a song.
  */
 export function openPlace(dir, location, { before = null, old = null } = {}) {
-  const base = openBase(dir, before), seen = look(base), own = findOwn(base), fresh = openedProject(base), notes = [], key = keyOf(base);
+  const base = openBase(dir, before), seen = look(base), found = findOwn(base), own = found?.damaged ? null : found, fresh = openedProject(base), notes = [], key = keyOf(base);
+  if (found?.damaged) notes.push('The app’s own file here is damaged, so stages and looks are missing. A backup may still have them');
   if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], base: dir, name: base.name } : fresh, base, location, seen, key, notes };
   const doc = { ...fresh, ...own.doc, version: 2, base: dir, name: base.name, removed: [], songs: own.doc.songs.map((s) => { const { file, ...rest } = s; return file ? { ...rest, mp3: path.join(location, ...file.split('/')) } : rest; }) };
   if (own.files?.[SETUP] !== seen[SETUP]) {
@@ -101,7 +107,7 @@ const plain = (doc) => !doc.shows.length && !doc.songs.length && !doc.stages?.le
 
 /** The name of a new project folder, or a message why it cannot be used. */
 export function newPlace(location, name) {
-  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+|[. ]+$/g, '').slice(0, 100) || 'My lights', dir = path.join(location, 'SoundSwitch', `${safe}.ssproj`);
+  const safe = safeName(name, 'My lights', 100), dir = path.join(location, 'SoundSwitch', `${safe}.ssproj`);
   if (fs.existsSync(dir)) throw new SaveError('exists', `There is a project called “${safe}” here already. Choose another name`);
   return dir;
 }
@@ -120,7 +126,7 @@ export function savePlace({ doc, dir, location, seen, before = null, force = fal
   const id = base?.id ?? (first ? doc.id : null), hashes = {}, own = path.relative(location, ownFolder(dir));
   if (base) for (const n of [SETUP, ...doc.shows.filter((s) => s.song).map((s) => showName(s.song))]) { const d = files[path.join(folder, n)]; if (d) hashes[n] = hashOf(d); else if (fs.existsSync(path.join(dir, n))) hashes[n] = hashOf(fs.readFileSync(path.join(dir, n))); }
   else for (const [n, d] of Object.entries(files)) if (path.dirname(n) === folder && (path.basename(n) === SETUP || path.basename(n).startsWith('{'))) hashes[path.basename(n)] = hashOf(d);
-  const ownName = path.join(own, 'project.json'), known = base && findOwn(base);
+  const ownName = path.join(own, 'project.json'), other = base && findOwn(base), known = other?.damaged ? null : other;
   if (!plain(doc) || known) {
     for (const [n, d] of Object.entries(ownFiles(named, base, id, path.join(location, folder), hashes, mp3s, location, originalFile))) { const rel = path.relative(location, n), at = path.join(location, rel); if (!fs.existsSync(at) || !fs.readFileSync(at).equals(d)) files[rel] = d; }
     // Beside a project that has a new name now, its folder still has the old one.

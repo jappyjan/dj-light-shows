@@ -34,4 +34,6 @@ export function forStick(mp3, names, wanted) {
   const guid = wanted ?? songId(mp3);
   return { guid, data: tagSong(mp3, guid, names) };
 }
-export const fileName = (title) => `${title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+|[. ]+$/g, '').slice(0, 120) || 'Song'}.mp3`;
+/** A name that works as a file or folder on every stick. Cut first: a cut can leave a space at the end, which is not allowed there. */
+export const safeName = (name, other, size = 120) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, size).replace(/[\ud800-\udbff]$/, '').replace(/^\.+|[. ]+$/g, '') || other;
+export const fileName = (title) => `${safeName(title, 'Song')}.mp3`;

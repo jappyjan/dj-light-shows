@@ -1,5 +1,6 @@
 // The window: which project is open, what was changed in it, and which screen is on.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { problems } from '../core/lights.js';
 import { fitParts, isEmpty, starts } from '../core/looks.js';
@@ -9,7 +10,7 @@ import { api, on } from './api.js';
 import { Player, readAudio } from './audio.js';
 import { partsFrom } from './find.js';
 import { Live } from './live.jsx';
-import { Choice, Icon, newId, Sheet, TextField, useKey, useLatest } from './parts.jsx';
+import { Choice, Icon, newId, Sheet, TextField, useKey, useLatest, useTopSheet } from './parts.jsx';
 import { Song } from './song.jsx';
 import { Songs } from './songs.jsx';
 import { Stage } from './stage.jsx';
@@ -36,6 +37,7 @@ const overlayOf = (s) => s && { songs: s.doc.songs.map(({ guid, title, artist, b
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 function App() {
+  const top = useTopSheet();
   // The project: { doc, clean, saved, about, past, future, merge }. `clean` is the version that is in the location, `saved` what was there last.
   const box = useRef(null), timer = useRef(0), [, draw] = useReducer((n) => n + 1, 0), put = useCallback((next) => { box.current = next; draw(); }, []), state = box.current, doc = state?.doc;
   const [screen, setScreen] = useState('songs'), [open, setOpen] = useState(null), [drafts, setDrafts] = useState({}), [stageId, setStageId] = useState(null), [message, setMessage] = useState(null), [question, setQuestion] = useState(null), [busy, setBusy] = useState(null), [picking, setPicking] = useState(null), [list, setList] = useState({ text: '', filter: 'here', sort: 'title' }), [wantAdd, setWantAdd] = useState(false), [ready, setReady] = useState(false);
@@ -55,10 +57,11 @@ function App() {
   /** Every change goes through here. Changes with the same `merge` name shortly after each other are undone together. */
   const change = useCallback((make, merge = null) => {
     const s = box.current, made = make(s.doc);
-    if (made === s.doc) return;
+    if (made === s.doc) return 0;
     const { doc: next, lost } = fit(made, s.doc, s.saved), together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
     if (lost) say(`${lost} ${lost === 1 ? 'block' : 'blocks'} of this light went too. Undo brings all back`);
     put({ ...s, doc: next, past: together ? s.past : [...s.past.slice(-200), s.doc], future: [], merge: merge && { name: merge, at: Date.now() } });
+    return lost;
   }, [put, say]);
   const undo = () => { const s = box.current; if (s?.past.length) put({ ...s, doc: s.past.at(-1), past: s.past.slice(0, -1), future: [s.doc, ...s.future], merge: null }); };
   const redo = () => { const s = box.current; if (s?.future.length) put({ ...s, doc: s.future[0], past: [...s.past, s.doc], future: s.future.slice(1), merge: null }); };
@@ -83,6 +86,7 @@ function App() {
     if (!go && s.about.saved && s.doc === s.clean) { say('Everything is saved already'); return true; }
     const risky = runs(), key = risky.join();
     if (key && key !== s.agreed && (await ask({ title: 'These will run', text: `${risky.join(', ')}. Only where you gave them a block.`, buttons: [[null, 'Cancel'], ['yes', 'Save', 'main']] })) !== 'yes') return false;
+    s.agreed = key;
     await flush().catch(() => {});
     setBusy('Saving…');
     try {
@@ -101,7 +105,12 @@ function App() {
       put({ ...box.current, doc: r.doc, kept: r.doc, clean: r.doc, saved: r.doc, about: r.about, agreed: key, merge: null, past: keep ? s.past.map(moved) : [], future: [] });
       say(r.unchanged ? 'Everything is saved already' : 'Saved');
       return true;
-    } catch (e) { say(e.message, 'bad'); return false; } finally { setBusy(null); }
+    } catch (e) {
+      if (e.code !== 'exists') { say(e.message, 'bad'); return false; }
+      setBusy(null);
+      const name = await ask({ title: 'This name is taken', text: e.message, field: 'Name', value: '', buttons: [[null, 'Cancel'], ['ok', 'Save', 'main']] });
+      return name ? save({ go: (d) => api.saveAs(d, name, true) }) : false;
+    } finally { setBusy(null); }
   };
   const saveAs = async () => { const name = await ask({ title: 'Save as', field: 'Name', value: doc.name, buttons: [[null, 'Cancel'], ['ok', 'Choose where…', 'main']] }); if (name) await save({ go: (d) => api.saveAs(d, name) }); };
   /** Before something else opens: what about unsaved changes? Gives false when the person wants to stay. */
@@ -112,8 +121,7 @@ function App() {
       const a = await ask({ title: 'Save your changes?', text: s.about.saved ? null : 'This project is not saved anywhere yet.', buttons: [[null, 'Cancel'], ['no', 'Don’t save', 'bad'], ['yes', 'Save', 'main']] });
       if (!a) return false;
       if (a === 'yes') return save();
-      clearTimeout(timer.current); s.kept = s.doc;
-      return (await attempt(async () => { await api.discard(); return true; })) ?? false;
+      return (await attempt(async () => { await flush(); await api.discard(); return true; })) ?? false;
     }
     await flush().catch(() => {});
     return true;
@@ -139,8 +147,8 @@ function App() {
   const restore = async () => {
     const all = await attempt(() => api.backups());
     if (!all) return;
-    if (!all.length) return say('There are no backups yet. Every save makes one');
-    const id = await ask({ title: 'Restore a backup', text: 'How it is now gets a backup too.', list: all.map((b) => [b.id, new Date(b.at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }), b.first ? 'Before the first save' : b.why === 'restore' ? 'Before restoring' : 'Before saving']) });
+    if (!all.length) return say(state.about.saved ? 'There is nothing older to go back to yet' : 'Save the project first');
+    const minute = (b) => b.at.slice(0, 16), id = await ask({ title: 'Restore a backup', text: 'How it is now gets a backup too.', list: all.map((b) => [b.id, new Date(b.at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', ...(all.filter((x) => minute(x) === minute(b)).length > 1 ? { second: '2-digit' } : {}) }), b.first ? 'Before the first save' : b.why === 'restore' ? 'Before restoring' : 'Before saving']) });
     if (!id || (dirty && (await ask({ title: 'Restore anyway?', text: 'Your unsaved changes will be gone.', buttons: [[null, 'Cancel'], ['yes', 'Restore', 'main']] })) !== 'yes')) return;
     clearTimeout(timer.current); setBusy('Restoring…');
     const r = await attempt(() => api.restore(id));
@@ -150,8 +158,9 @@ function App() {
 
   // Songs and shows
   const overlay = useMemo(() => overlayOf(state), [doc?.songs, doc?.shows, doc?.removed, state?.saved]);
-  const go = (to) => { if (to !== 'songs') player.stop(); setScreen(to); setWantAdd(false); };
+  const go = (to) => { setMessage(null); if (to !== 'songs') player.stop(); setScreen(to); setWantAdd(false); };
   const openSong = async (row) => {
+    setMessage(null);
     const mine = doc.shows.find((s) => s.song && s.song === row.guid);
     if (!mine && !drafts[row.guid]) {
       const r = await attempt(() => api.openShow(doc, row.guid));
@@ -162,11 +171,12 @@ function App() {
   };
   /** Makes a show for a song. `from` is another show that it starts with, `move`: that one gets the song instead of a copy. */
   const make = async (row, from = null, move = false) => {
+    setMessage(null);
     if (from?.from && row.guid !== from.from.guid) return say('A SoundSwitch show only fits its own song', 'bad');
     if (row.state === 'show' && (await ask({ title: 'Replace its show?', text: `“${row.title}” has a show already.`, buttons: [[null, 'Cancel'], ['yes', 'Replace', 'main']] })) !== 'yes') return;
     const got = await attempt(async () => {
       let s = await api.song(row.key, overlayOf(box.current));
-      if (s.needsFile) { const file = await api.attach(null); if (!file) return null; const { needsFile, ...known } = s; s = { ...file, ...known }; }
+      if (s.needsFile) { const file = await api.attach(null); if (!file) return null; if (box.current.doc.songs.some((x) => x.guid === file.guid)) throw new Error('This MP3 is another song in the list already'); const { needsFile, ...known } = s; s = { ...file, ...known }; }
       if (from?.from) return { s, show: { ...from, song: s.guid } };
       setBusy('Listening to the song…');
       const known = s.listed && s.bpm > 0 ? { bpm: s.bpm, first: s.first } : null, audio = s.mp3 ? await readAudio(s.mp3) : null, found = audio ? await audio.listen(known) : null, beat = known ?? found?.beat ?? { bpm: 120, first: 1 }, ms = Math.round(s.ms || audio?.ms || 0), first = beat.first + (found?.shift ?? 0) * 60000 / beat.bpm;
@@ -191,7 +201,7 @@ function App() {
     if (!r) return;
     const fresh = r.songs.filter((s) => !doc.songs.some((x) => x.guid === s.guid));
     if (fresh.length) change((d) => ({ ...d, songs: [...d.songs, ...fresh] }));
-    if (r.wrong.length) say(r.wrong.length === 1 ? r.wrong[0] : `${r.wrong.length} files are not MP3s and were left out`, 'bad'); else if (r.songs.length > 1) say(`${r.songs.length} songs added`);
+    if (r.wrong.length) say(r.wrong.length === 1 ? r.wrong[0] : `${r.wrong.length} files are not MP3s and were left out`, 'bad'); else if (!fresh.length) say(r.songs.length === 1 ? 'This song is in the list already' : 'These songs are in the list already'); else if (r.songs.length > 1) say(`${fresh.length} ${fresh.length === 1 ? 'song' : 'songs'} added`);
     setList({ text: r.songs.length === 1 ? r.songs[0].title : '', filter: 'here', sort: 'title' });
   };
 
@@ -201,7 +211,7 @@ function App() {
     if (asking || busy) return;
     if (what === 'open') openPlace(); else if (what === 'new') create();
     if (!box.current) return;
-    ({ save: () => save(), saveAs, export: exportCopy, restore, reveal: () => attempt(() => api.reveal()), undo, redo, songs: () => go('songs'), stage: () => go('stage'), live: () => go('live') })[what]?.();
+    ({ save: () => save(), saveAs, export: exportCopy, restore, reveal: () => (state.about.saved ? attempt(() => api.reveal()) : say('Save the project first')), undo, redo, songs: () => go('songs'), stage: () => go('stage'), live: () => go('live') })[what]?.();
   });
   useEffect(() => on('menu', onMenu), [onMenu]);
   useKey((e) => {
@@ -215,9 +225,9 @@ function App() {
   const extras = <>
     {question && <Question {...question} />}
     {busy && !question && <Sheet title={busy} close={() => {}}><div className="working" /></Sheet>}
-    <div className="toast-place" role="status">{message && <div key={message.id} className={`toast ${message.kind}`}><span>{message.text}</span><button className="icon" aria-label="Close" onClick={() => setMessage(null)}><Icon n="close" size={18} /></button></div>}</div>
+    {createPortal(<div className="toast-place" role="status">{message && <div key={message.id} className={`toast ${message.kind}`}><span>{message.text}</span><button className="icon" aria-label="Close" onClick={() => setMessage(null)}><Icon n="close" size={18} /></button></div>}</div>, top ?? document.body)}
   </>;
-  if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent, attempt }} />}{extras}</>;
+  if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent }} />}{extras}</>;
 
   const wrong = problems(doc.lights).length > 0, show = open && (doc.shows.find((s) => s.song === open) ?? drafts[open]?.show), song = show && (doc.songs.find((s) => s.guid === open) ?? drafts[open]?.song);
   const common = { doc, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
@@ -230,7 +240,7 @@ function App() {
         <div id="more" popover="auto" className="menu" onClick={(e) => e.currentTarget.hidePopover()}><button onClick={saveAs}>Save as…</button><button onClick={exportCopy}>Export a copy…</button><button onClick={restore}>Restore a backup…</button>{state.about.saved && <button onClick={() => attempt(() => api.reveal())}>Show in Finder</button>}</div></div>
     </header>
     <main>
-      {screen === 'songs' && (show && song ? <Song key={show.id} {...{ ...common, show, song, back: () => { player.stop(); setOpen(null); }, commit: () => { if (box.current.doc.shows.some((s) => s.song === open)) return (d) => d; const draft = drafts[open]; return (d) => ({ ...d, songs: d.songs.some((s) => s.guid === open) ? d.songs : [...d.songs, draft.song], shows: [...d.shows, draft.show], removed: d.removed.filter((g) => g !== open) }); } }} />
+      {screen === 'songs' && (show && song ? <Song key={show.id} {...{ ...common, show, song, inFile: !!state.saved?.shows.some((s) => s.id === show.id), back: () => { setMessage(null); player.stop(); setOpen(null); }, commit: () => { if (box.current.doc.shows.some((s) => s.song === open)) return (d) => d; const draft = drafts[open]; return (d) => ({ ...d, songs: d.songs.some((s) => s.guid === open) ? d.songs : [...d.songs, draft.song], shows: [...d.shows, draft.show], removed: d.removed.filter((g) => g !== open) }); } }} />
         : <Songs {...{ ...common, overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }} />)}
       {screen === 'stage' && <Stage key={stage.id} {...{ ...common, wantAdd }} />}
       {screen === 'live' && <Live {...common} />}

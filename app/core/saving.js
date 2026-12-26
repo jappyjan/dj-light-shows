@@ -22,6 +22,22 @@ export function plainly(e, location) {
   return e;
 }
 
+/**
+ * Puts every save right that was cut off in a location, whichever project it was for. `home` is the folder with all backups. Has to run before
+ * anything there is read or written: a save that is only taken back later would take newer work with it. Gives { path: hash it has now, or
+ * null } for the files of saves that were complete, and null when no save was cut off.
+ */
+export function repairAll(home, location) {
+  if (!fs.existsSync(home) || !fs.existsSync(location)) return null;
+  let done = null;
+  for (const key of fs.readdirSync(home)) {
+    const dir = path.join(home, key);
+    if (!fs.statSync(dir).isDirectory() || !fs.readdirSync(dir).some((id) => { const m = readJson(path.join(dir, id, 'backup.json')); return m?.state === 'writing' && m.location === location; })) continue;
+    done = { ...done, ...backups(dir, location).repair() };
+  }
+  return done;
+}
+
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const writeJson = (file, value) => { fs.writeFileSync(`${file}.new`, JSON.stringify(value)); fs.renameSync(`${file}.new`, file); };
 /** Writes a file and makes sure that it is really on the disk. */
@@ -74,17 +90,23 @@ export function backups(home, location, io = {}) {
 
   /** Puts everything back that an unfinished save has touched. */
   function rollBack(id) {
-    const m = manifest(id);
+    const m = manifest(id), here = () => { if (!fs.existsSync(location)) throw new SaveError('missing', 'The location is not connected. Connect it and open the project again'); };
+    // Without the location everything looks as if it was gone already. Nothing is made there then, and the work stays to be done.
+    here();
     for (const f of m.files) {
       fs.rmSync(`${at(f.path)}${NEW}`, { force: true });
       const there = fs.existsSync(at(f.path)), now = there ? hashOf(fs.readFileSync(at(f.path))) : null;
       // Neither the old nor the new file: half written, or from someone else. It is kept beside the backup, just in case.
       if (there && now !== f.next && now !== f.hash) fs.copyFileSync(at(f.path), path.join(dir(id), `found-${path.basename(f.path)}`));
-      if (f.was && now !== f.hash) { fs.mkdirSync(path.dirname(at(f.path)), { recursive: true }); writeSafely(`${at(f.path)}${NEW}`, bytes(id, f), {}); fs.renameSync(`${at(f.path)}${NEW}`, at(f.path)); }
+      // A song that someone exchanged or took away since then has no old tag to get back. It is left alone.
+      let old = null;
+      if (f.was && now !== f.hash) { if (f.tagOnly && !there) continue; try { old = bytes(id, f); } catch (e) { if (e.code === 'changed') continue; throw e; } }
+      if (old) { fs.mkdirSync(path.dirname(at(f.path)), { recursive: true }); writeSafely(`${at(f.path)}${NEW}`, old, {}); fs.renameSync(`${at(f.path)}${NEW}`, at(f.path)); }
       // Only what this save has made is taken away again.
       if (!f.was && there && now === f.next) fs.rmSync(at(f.path));
     }
     for (const d of m.folders ?? []) try { fs.rmdirSync(at(d)); } catch { /* not empty, or never made */ }
+    here();
     put(id, { ...m, state: 'undone' });
   }
 
@@ -119,15 +141,15 @@ export function backups(home, location, io = {}) {
       return id;
     },
 
-    /** Finishes or takes back a save that was cut off. Says whether there was one. */
+    /** Finishes or takes back a save that was cut off. Null when there was none, otherwise the files of the ones that were complete. */
     repair() {
-      let found = false;
+      let found = null;
       for (const id of ids()) {
         const m = manifest(id);
         if (m?.state !== 'writing') continue;
-        found = true;
+        found ??= {};
         const ready = m.files.every((f) => { const there = fs.existsSync(at(f.path)); return f.next ? there && hashOf(fs.readFileSync(at(f.path))) === f.next : !there; });
-        if (ready) put(id, { ...m, state: 'done' }); else rollBack(id);
+        if (ready) { put(id, { ...m, state: 'done' }); for (const f of m.files) found[f.path] = f.next ?? null; } else rollBack(id);
       }
       return found;
     },
