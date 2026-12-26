@@ -7,7 +7,7 @@ import { Choice, clamp, Icon, Sheet, time } from './parts.jsx';
 const ROW = 58, PIECE = 60;
 const MARKS = { show: ['check', 'Show'], none: ['none', 'No show'], missing: ['missing', 'File missing'], 'mp3-only': ['music', 'MP3 only'] };
 
-export function Songs({ doc, change, attempt, say, about, overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }) {
+export function Songs({ doc, change, attempt, say, quiet, about, overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }) {
   const [page, setPage] = useState({ total: 0, counts: {}, scanning: true, pieces: new Map() }), [top, setTop] = useState(0), [high, setHigh] = useState(700), [found, setFound] = useState(null), [asked, setAsked] = useState(null), [over, setOver] = useState(false), box = useRef(null), run = useRef({ key: null, asked: new Set() }), late = useRef(null);
   const key = JSON.stringify([list, overlay]), first = Math.max(0, Math.floor(top / ROW / PIECE)), last = Math.floor((top + high) / ROW / PIECE);
   // Every piece that comes back counts, also when the list was scrolled on meanwhile. Only a new search makes the old ones worthless.
@@ -31,7 +31,7 @@ export function Songs({ doc, change, attempt, say, about, overlay, list, setList
   useEffect(() => on('library', (s) => { setFound(s.scanning ? s.found : null); if (!s.scanning) again.current(false); }), []);
   useEffect(() => { const size = new ResizeObserver(() => box.current && setHigh(box.current.clientHeight)); size.observe(box.current); return () => size.disconnect(); }, []);
 
-  const press = (row) => { if (picking) { if (row.state === 'mp3-only') return say('Only MP3s can get a new show', 'bad'); if (!row.guid || row.guid !== picking.show.song) make(row, picking.show, picking.move); } else if (row.state === 'show' || doc.shows.some((s) => s.song && s.song === row.guid)) openSong(row); else if (row.state === 'mp3-only') say('Only MP3s can get a new show', 'bad'); else setAsked(row); };
+  const press = (row) => { if (picking) { if (row.state === 'mp3-only') return say('Only MP3s can get a new show', 'bad'); if (!row.guid || row.guid !== picking.show.song) make(row, picking.show, picking.move); } else if (row.state === 'show' || doc.shows.some((s) => s.song && s.song === row.guid)) openSong(row); else if (row.state === 'mp3-only') say('Only MP3s can get a new show', 'bad'); else { quiet(); setAsked(row); } };
   const loose = doc.shows.filter((s) => !s.song), rows = [];
   for (let i = Math.max(0, Math.floor(top / ROW) - 6); i < Math.min(page.total, Math.ceil((top + high) / ROW) + 6); i++) { const r = page.pieces.get(Math.floor(i / PIECE))?.[i % PIECE]; rows.push(r ? <Row key={r.key} {...{ row: r, i, press, doc, setPicking, remove, picking }} /> : <div key={i} className="song" style={{ top: i * ROW }} />); }
   const drop = (e) => { e.preventDefault(); setOver(false); const files = [...e.dataTransfer.files].map(pathOf).filter(Boolean); if (files.length) addSongs(files); };

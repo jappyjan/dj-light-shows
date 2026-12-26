@@ -70,7 +70,8 @@ function App() {
     player.stop();
     put({ doc: r.doc, kept: r.doc, clean: r.dirty ? null : r.doc, saved: r.saved, about: r.about, past: [], future: [], merge: null, agreed: '' });
     setOpen(null); setDrafts({}); setStageId(null); setPicking(null); setMessage(null); setWantAdd(false); setScreen(r.doc.lights.length ? to : 'stage'); setList({ text: '', filter: 'here', sort: 'title' });
-    if (r.notes?.length) say(r.notes[0]);
+    const damaged = r.notes?.find((n) => /damaged/.test(n));
+    if (r.notes?.length) say(damaged ?? r.notes[0], damaged ? 'bad' : 'info');
   };
   // The last project opens again by itself.
   useEffect(() => { (async () => { const r = await attempt(async () => { const { reopen } = await api.start(); return reopen ? api.openRecent(reopen) : null; }); if (r) load(r); setReady(true); })(); }, []);
@@ -241,7 +242,7 @@ function App() {
     </header>
     <main>
       {screen === 'songs' && (show && song ? <Song key={show.id} {...{ ...common, show, song, inFile: !!state.saved?.shows.some((s) => s.id === show.id), back: () => { setMessage(null); player.stop(); setOpen(null); }, commit: () => { if (box.current.doc.shows.some((s) => s.song === open)) return (d) => d; const draft = drafts[open]; return (d) => ({ ...d, songs: d.songs.some((s) => s.guid === open) ? d.songs : [...d.songs, draft.song], shows: [...d.shows, draft.show], removed: d.removed.filter((g) => g !== open) }); } }} />
-        : <Songs {...{ ...common, overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }} />)}
+        : <Songs {...{ ...common, quiet: () => setMessage(null), overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }} />)}
       {screen === 'stage' && <Stage key={stage.id} {...{ ...common, wantAdd }} />}
       {screen === 'live' && <Live {...common} />}
     </main>

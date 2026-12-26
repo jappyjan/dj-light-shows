@@ -50,7 +50,7 @@ export function Sheet({ title, close, children, wide }) {
 
 /** Whether the last thing the person used was the mouse. Then Space plays, also when a button was clicked just before. */
 export let mouse = false;
-addEventListener('pointerdown', () => { mouse = true; }, true); addEventListener('keydown', (e) => { if (e.key === 'Tab' || e.key.startsWith('Arrow')) mouse = false; }, true);
+addEventListener('pointerdown', () => { mouse = true; }, true); addEventListener('keydown', (e) => { if (e.key === 'Tab') mouse = false; }, true);
 /** The latest version of a function, so that listeners do not have to be renewed. */
 export function useLatest(f) { const r = useRef(f); r.current = f; return useCallback((...a) => r.current(...a), []); }
 export function useKey(go) { const f = useLatest(go); useEffect(() => { addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [f]); }
