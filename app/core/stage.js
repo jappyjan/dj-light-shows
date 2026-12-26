@@ -17,7 +17,7 @@ export const KINDS = {
   riser: { name: 'Riser', w: 3, h: 0.4, d: 2, z: 2 },
   speaker: { name: 'Speaker', w: 0.5, h: 1.5, d: 0.5, z: 1 },
   screen: { name: 'Screen', w: 3, h: 1.7, d: 0.1, y: 1.2, z: 3.8 },
-  crowd: { name: 'Crowd', w: 8, h: 1.7, d: 3, z: -2.5 },
+  crowd: { name: 'Crowd', w: 5.5, h: 0.8, d: 3, z: -2.5 },
   box: { name: 'Box', w: 1, h: 1, d: 1, z: 2, label: 'Box' },
 };
 export const ROOM = { w: 12, h: 5, d: 8 };

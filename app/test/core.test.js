@@ -174,7 +174,8 @@ test('finds tempo and first beat', () => {
   assert.equal(findBeat(new Float32Array(44100 * 20), 44100), null);
 });
 
-const local = path.join(import.meta.dirname, '../../local'), real = path.join(local, 'dad-stick-original'), proven = path.join(local, 'worked-on-the-denon'), skip = !fs.existsSync(real) || !fs.existsSync(proven);
+// Only read here. DJ_LOCAL says where the private test data is.
+const local = process.env.DJ_LOCAL ?? '', real = path.join(local, 'dad-stick-original'), proven = path.join(local, 'worked-on-the-denon'), skip = !fs.existsSync(real) || !fs.existsSync(proven);
 test('a real project: unchanged means unchanged, and a new show is what a Denon has already played', { skip }, () => {
   const base = openBase(real), doc = openedProject(base), names = { title: 'Christmas light test', artist: 'Light test' }, file = path.join(local, 'test-song.mp3');
   assert.deepEqual(buildFiles(doc, base).files, {});

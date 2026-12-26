@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readTags } from './mp3.js';
 
-const AUDIO = /\.(mp3|m4a|mp4|aac|flac|wav|aif|aiff|ogg)$/i, SKIP = /^(\.|\$|~)|^(System Volume Information|Engine Library|RECYCLER|node_modules)$|\.(ssproj|djlights|app)$/i;
+const AUDIO = /\.(mp3|m4a|mp4|aac|flac|wav|aif|aiff|ogg)$/i, SKIP = /^(\.|\$|~)|^(System Volume Information|RECYCLER|node_modules)$|\.(ssproj|djlights|app)$/i;
 const plain = (s) => s.normalize('NFC').toLowerCase(), slashes = (s) => s.replaceAll('\\', '/'), last = (s) => s.slice(s.lastIndexOf('/') + 1);
 
 /** The tag at the start of a file, without reading the music. */
@@ -109,7 +109,7 @@ export class Library {
     const byFile = new Map((doc?.songs ?? []).filter((s) => s.mp3 && this.#location).map((s) => [plain(path.relative(this.#location, s.mp3)), s]));
     const touch = songs.size || shows.size || removed.size;
     const rows = !touch ? this.#rows : this.#rows.map((r) => {
-      const s = songs.get(r.guid) ?? (r.guid ? null : byEntry.size && r.from && byEntry.get(JSON.stringify([r.from.title, r.from.artist, r.from.file]))) ?? (r.file && !r.guid ? byFile.get(plain(r.file)) : null);
+      const s = songs.get(r.guid) ?? (!r.guid && byEntry.size && r.from ? byEntry.get(JSON.stringify([r.from.title, r.from.artist, r.from.file])) : null) ?? (r.file && !r.guid ? byFile.get(plain(r.file)) : null);
       if (s && used.has(s.guid)) return r;
       const guid = s?.guid ?? r.guid;
       if (s) used.add(s.guid);

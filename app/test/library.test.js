@@ -41,6 +41,13 @@ test('what is not saved yet is in the list too', () => {
   assert.equal(l.page({ filter: 'all' }).rows.length, 3);
 });
 
+test('a new show for a file without an ID stays one line, also when the list has no such song', () => {
+  const l = new Library({ location: '/Volumes/STICK', guids: new Set(), songs: [entry(id(1), 'One', 'A', '/x/One.mp3')] });
+  l.setFiles([file('Night Bus.mp3', { title: 'Night Bus' })]);
+  const doc = { songs: [{ guid: id(2), title: 'Night Bus', artist: '', bpm: 100, ms: 1000, mp3: '/Volumes/STICK/Night Bus.mp3' }], shows: [id(2)], removed: [], changed: [id(2)] };
+  assert.deepEqual(l.page({ filter: 'here', doc }).rows.map((r) => [r.title, r.state, r.unsaved]), [['Night Bus', 'show', true]]);
+});
+
 test('files find their entry by path and name, and nothing is guessed when two would fit', () => {
   const songs = [entry(id(1), 'Same', 'A', 'D:\\Music\\A\\Track.mp3'), entry(id(2), 'Same', 'B', 'D:\\Music\\B\\Track.mp3'), entry(id(3), 'Twin', 'C', '/a/Twin.mp3'), entry(id(4), 'Twin', 'C', '/b/Twin.mp3'), entry(id(5), 'Umlaut Ü', 'D', '/a/Umlaut U\u0308.mp3')];
   const l = new Library({ location: '/Volumes/S', guids: new Set(), songs });
@@ -55,10 +62,11 @@ test('files find their entry by path and name, and nothing is guessed when two w
 test('looks through a location, and reads only what is new', async () => {
   const noise = Buffer.alloc(4000, 3); noise.writeUInt32BE(0xfffb9000, 0);
   const tagged = forStick(noise, { title: 'Tagged', artist: 'X' }), put = (n, d) => { const f = path.join(work, n); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, d); return f; };
-  put('Music/a.mp3', tagged.data); put('b.MP3', noise); put('c.flac', noise); put('note.txt', noise); put('._a.mp3', noise); put('.hidden/d.mp3', noise); put('X.ssproj/e.mp3', noise);
+  put('Music/a.mp3', tagged.data); put('Engine Library/Music/X/z.mp3', noise); put('b.MP3', noise); put('c.flac', noise); put('note.txt', noise); put('._a.mp3', noise); put('.hidden/d.mp3', noise); put('X.ssproj/e.mp3', noise);
   fs.symlinkSync(path.join(work, 'Music'), path.join(work, 'Link'));
   const first = await scan(work), short = (r) => r.files.map((f) => [f.file, f.title, f.id, f.mp3]).sort();
-  assert.deepEqual(short(first), [['Music/a.mp3', 'Tagged', tagged.guid, true], ['b.MP3', '', null, true], ['c.flac', '', null, false]]);
+  // Engine DJ keeps the music of a stick in its own folder.
+  assert.deepEqual(short(first), [['Engine Library/Music/X/z.mp3', '', null, true], ['Music/a.mp3', 'Tagged', tagged.guid, true], ['b.MP3', '', null, true], ['c.flac', '', null, false]]);
   first.known['b.MP3'][2] = { title: 'Remembered', artist: '', id: null };
   assert.equal((await scan(work, { known: first.known })).files.find((f) => f.file === 'b.MP3').title, 'Remembered');
   fs.utimesSync(path.join(work, 'b.MP3'), 1, 1);

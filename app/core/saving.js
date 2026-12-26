@@ -89,8 +89,8 @@ export function backups(home, location, io = {}) {
   }
 
   return {
-    /** All backups, newest first: { id, at, files, first }. */
-    list() { const all = ids(), done = all.map((id) => ({ id, m: manifest(id) })).filter((x) => x.m?.state === 'done'); return done.map(({ id, m }, i) => ({ id, at: m.at, why: m.why ?? 'save', files: m.files.length, first: i === 0 })).reverse(); },
+    /** All backups, newest first: { id, at, files, first, start }. `start`: there was no project before it. */
+    list() { const all = ids(), done = all.map((id) => ({ id, m: manifest(id) })).filter((x) => x.m?.state === 'done'); return done.map(({ id, m }, i) => ({ id, at: m.at, why: m.why ?? 'save', files: m.files.length, first: i === 0, start: m.files.some((f) => !f.was && f.path.endsWith('SoundSwitchVenues.bin')) })).reverse(); },
 
     /** Writes and removes files. Either all of it happens, or none. */
     commit(files, gone = [], about = {}) {
