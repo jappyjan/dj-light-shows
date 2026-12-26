@@ -14,7 +14,7 @@
     "start": "node build.js && electron .",
     "test": "node --test test/*.test.js",
     "walk": "node build.js && (node test/walk.js scratch & one=$!; node test/walk.js opened; two=$?; wait $one && exit $two)",
-    "package": "node build.js && electron-packager . \"DJ Light Shows\" --platform=darwin --out=out --overwrite --extend-info=info.plist --ignore='^/(core|main|ui|test|tools|out|node_modules|info.plist)($|/)' --prune=true"
+    "package": "node build.js && electron-packager . \"DJ Light Shows\" --platform=darwin --out=out --overwrite --extend-info=info.plist --ignore='^/(core|main|ui|test|tools|out|prototype|node_modules|build.js|info.plist)($|/)' --prune=true"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",
