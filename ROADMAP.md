@@ -21,32 +21,27 @@ A first version is in [`app/`](app/).
 6. Build the stage from the front and from above, and see every light on it while making a show. *Works, as a flat picture.*
 7. See live what the player tells the lights (Art-Net). *Works with a made-up sender, not tried with a real player yet.*
 
-**To find out on a Denon:** does it accept a setup made from scratch, changed lights, changed SoundSwitch shows, relays and
-other channels switched from a show, positions, movements and strobe? Do speed and size of a movement look right on real lights?
+## What comes next
 
-Then: new lights with several parts, more than one DMX universe, songs whose tempo changes, songs that are not MP3 files, more than one
-SoundSwitch venue, and finding the parts of a song with a small AI if the rules of today are not good enough.
+Everything still open is in the [issues](https://github.com/jappyjan/dj-light-shows/issues).
 
-## Mid term: the Control One
+**Short term**
 
-Support for the SoundSwitch Control One, so that the app can drive lights itself:
+- [Test the app's files on a real Denon](https://github.com/jappyjan/dj-light-shows/issues/11)
+- [Save unsaved work to another place when the original location is gone for good](https://github.com/jappyjan/dj-light-shows/issues/8)
+- [Create new lights with several parts](https://github.com/jappyjan/dj-light-shows/issues/14)
+- [Support more than one DMX universe](https://github.com/jappyjan/dj-light-shows/issues/4)
+- [Edit shows for songs whose tempo changes](https://github.com/jappyjan/dj-light-shows/issues/12)
+- [New shows for FLAC, M4A and WAV songs](https://github.com/jappyjan/dj-light-shows/issues/3)
+- [Support several SoundSwitch venues](https://github.com/jappyjan/dj-light-shows/issues/9)
+- [Find song parts with a small AI model](https://github.com/jappyjan/dj-light-shows/issues/6)
 
-- Send DMX from the Mac through it, to try a show or a position on the real lights without a stick.
-- Use its pads and knobs to play looks live.
+**Mid term**
 
-The first experiment (commit `719c5f4`, `src/controlone-usb.js` and `src/controlone-midi.js`) has a start for both.
+- [Control One: send DMX from the Mac](https://github.com/jappyjan/dj-light-shows/issues/10)
+- [Control One: play looks live with its pads and knobs](https://github.com/jappyjan/dj-light-shows/issues/13)
+- [A library of ready-made devices](https://github.com/jappyjan/dj-light-shows/issues/5)
 
-## Mid term: a library of devices
+**Long term**
 
-- Ready-made devices with their DMX channels, so that nobody has to read a manual to add a light.
-- Channels appear as what they are: brightness, colour, movement, strobe, gobo and so on, each with a fitting control.
-- Know what a device cannot do. The first real test had a UV lamp that can only be on or off.
-
-To look at: [Open Fixture Library](https://open-fixture-library.org) as a source.
-
-## Long term: shows made by AI
-
-- Describe what you want, and get a show that fits the song.
-- See it on the stage in the app before it goes on the stick.
-
-The proof of concept already describes a show as a few lines of JSON (`poc/plans/`). An AI could write that instead of the files themselves.
+- [Light shows made by AI](https://github.com/jappyjan/dj-light-shows/issues/7)
