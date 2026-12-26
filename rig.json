@@ -1,0 +1,10 @@
+{
+  "fixtures": [
+    { "name": "PAR 1", "universe": 1, "address": 1, "channels": ["dimmer", "red", "green", "blue", "strobe", "unused", "unused"] },
+    { "name": "PAR 2", "universe": 1, "address": 8, "channels": ["dimmer", "red", "green", "blue", "strobe", "unused", "unused"] },
+    { "name": "PAR 3", "universe": 1, "address": 15, "channels": ["dimmer", "red", "green", "blue", "strobe", "unused", "unused"] },
+    { "name": "PAR 4", "universe": 1, "address": 22, "channels": ["dimmer", "red", "green", "blue", "strobe", "unused", "unused"] },
+    { "name": "PAR 5", "universe": 1, "address": 29, "channels": ["dimmer", "red", "green", "blue", "strobe", "unused", "unused"] },
+    { "name": "PAR 6", "universe": 1, "address": 36, "channels": ["dimmer", "red", "green", "blue", "strobe", "unused", "unused"] }
+  ]
+}

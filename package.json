@@ -1,0 +1,18 @@
+{
+  "name": "dad-lights",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Proof of concept: Denon StageLinQ in, SoundSwitch Control One DMX + pads out",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/main.js",
+    "demo": "node src/main.js --demo",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@julusian/midi": "3.9.0",
+    "stagelinq-js": "0.3.1",
+    "usb": "3.3.1"
+  }
+}
