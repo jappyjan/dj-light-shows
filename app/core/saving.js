@@ -37,6 +37,9 @@ export function inWords(e) {
   return 'The disk stopped answering. Check it and try again';
 }
 
+/** The number of the save that is going on in a location or was cut off there, or null. */
+export const markOf = (location) => readJson(path.join(location, MARK))?.save ?? null;
+
 /**
  * Puts a save right that was cut off in a location, whichever project it was for. `home` is the folder with all backups. Has to run before
  * anything there is read or written: a save that is only taken back later would take newer work with it. Gives null when there was none,
@@ -120,7 +123,8 @@ export function backups(home, location, io = {}) {
   const finish = (id, state) => {
     const m = { ...manifest(id), state }, older = readJson(mark)?.older;
     put(id, m);
-    if (older) writeJson(mark, state === 'done' ? { ...older, over: [...new Set([...(older.over ?? []), ...foldersOf(m)])] } : older); else fs.rmSync(mark, { force: true });
+    const note = (o) => ({ ...o, over: [...new Set([...(o.over ?? []), ...foldersOf(m)])], ...(o.older ? { older: note(o.older) } : {}) });
+    if (older) writeJson(mark, state === 'done' ? note(older) : older); else fs.rmSync(mark, { force: true });
     settle(location);
   };
   const foldersOf = (m) => m.files.filter((f) => !isSong(f.path)).map((f) => slashes(path.dirname(f.path)));
@@ -129,11 +133,13 @@ export function backups(home, location, io = {}) {
 
   /** Puts everything back that an unfinished save has touched. A file that somebody else has changed since is left alone. */
   function rollBack(id) {
-    const m = manifest(id);
+    const m = manifest(id), shared = readJson(mark)?.over?.length > 0;
     here(m);
     for (const f of m.files) {
       const now = stateOf(f), fresh = at(freshName(f.path));
       let old = null;
+      // When another Mac saved here since, its shows can need this song. An ID or a song too many does no harm.
+      if (shared && isSong(f.path) && now === 'new') { fs.rmSync(fresh, { force: true }); continue; }
       if (f.was && (now === 'new' || now === 'gone')) {
         if (!f.tagOnly) old = bytes(id, f);
         // Of a song only the tag was kept. When it was cut off between two names, its sound is only in the new file.
@@ -211,6 +217,8 @@ export function backups(home, location, io = {}) {
       rollBack(id);
       return 'back';
     },
+    /** Whether the save with this number was one of this project. */
+    has: (save) => ids().some((id) => manifest(id)?.save === save),
     /** What this app wrote last into every file: { path: hash, or null when it took it away }. */
     wrote() { const out = {}; for (const id of ids()) { const m = manifest(id); if (m?.state === 'done') for (const f of m.files) out[f.path] = f.next || null; } return out; },
 

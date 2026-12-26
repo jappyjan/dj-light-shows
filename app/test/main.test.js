@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { forStick } from '../core/mp3.js';
+import { follow } from '../core/changes.js';
 import { freshName } from '../core/saving.js';
 import { defaultStage } from '../core/stage.js';
 import { demoProject } from './demo.js';
@@ -53,6 +53,26 @@ test('a stick that comes back under another path still has its work and backups'
   assert.equal(first(await m.ask('open', twin)), 'Not saved');
 });
 
+test('two sticks with nearly the same name keep their own work', async () => {
+  const m = await mac(), s = stick('DJ 1'), { doc } = await m.ask('open', s), r = await m.ask('save', called(doc, 'Saved')), two = path.join(path.dirname(s), 'DJ 2'); fs.cpSync(s, two, { recursive: true });
+  await m.ask('keep', called(r.doc, 'Not saved'), true); fs.renameSync(s, `${s} away`);
+  const other = await m.ask('open', two); assert.equal(first(other), 'Saved'); assert.equal(other.dirty, false); assert.equal((await m.ask('backups')).length, 0);
+  const again = `${s} 1`; fs.renameSync(`${s} away`, again); const back = await m.ask('open', again); assert.equal(first(back), 'Not saved'); assert.equal((await m.ask('backups')).length, 1);
+  // Under the old path it is all there too.
+  fs.renameSync(again, s); assert.equal(first(await m.ask('open', s)), 'Not saved'); assert.equal((await m.ask('backups')).length, 1);
+});
+
+test('a song that another Mac needs since stays when a cut off save is put right', async () => {
+  for (const there of [true, false]) {
+    const [a, b] = [await mac(), await mac()], s = stick(), { doc } = await a.ask('open', s), file = put(path.join(there ? s : path.join(work, `new ${++n}`), 'New.mp3'), noise(50));
+    const [song] = (await a.ask('addFiles', [file])).songs, withShow = (d, x) => ({ ...d, songs: [...d.songs, { bpm: 120, first: 50, ms: 30000, ...x }], shows: [...d.shows, { id: 'n', name: 'New', song: x.guid, blocks: [{ id: 'x', track: '4', from: 0, to: 8, move: 'on', colours: ['red'] }] }] });
+    (await cutOff(a, s, withShow(called(doc, 'From A'), song)))(); const mp3 = path.join(s, 'New.mp3'), was = fs.readFileSync(mp3), show = path.join(project(s, 'Garden'), `{${song.guid}}.ssfile`);
+    b.picks.push(s); const made = await b.ask('create', 'Garden'), [mine] = (await b.ask('addFiles', [mp3])).songs; assert.equal(mine.guid, song.guid); await b.ask('saveAs', withShow({ ...made.doc, lights: doc.lights, nextId: doc.nextId }, mine), 'Garden');
+    const r = await a.ask('openProject', project(s), s); assert.match(r.notes[0], /cut off/); assert.equal(r.dirty, true); assert.ok(fs.existsSync(show)); assert.ok(fs.readFileSync(mp3).equals(was));
+    await a.ask('save', r.doc); assert.equal(first(await a.ask('openProject', project(s), s)), 'From A');
+  }
+});
+
 test('a cut off save is put right under another path, and nothing that was not saved is lost', async () => {
   const m = await mac(), s = stick(), { doc } = await m.ask('open', s), back = await cutOff(m, s, called(doc, 'New')), to = back(`${s} 1`), r = await m.ask('open', to);
   assert.equal(first(r), 'New'); assert.equal(r.dirty, true); assert.match(r.notes[0], /cut off/);
@@ -90,4 +110,18 @@ test('nothing is written while a cut off save waits for a locked stick', async (
   fs.chmodSync(project(s), 0o555);
   try { const r = await m.ask('open', s); assert.ok(r.notes.some((x) => /Unlock/.test(x))); await assert.rejects(m.ask('save', called(r.doc, 'Newer')), { code: 'readonly' }); } finally { fs.chmodSync(project(s), 0o755); }
   await m.ask('open', s); assert.ok(!fs.existsSync(path.join(s, '.djlights-saving'))); assert.ok(!fs.existsSync(path.join(s, freshName('SoundSwitch/Village Hall.ssproj/SoundSwitchVenues.bin'))));
+});
+
+test('three Macs after each other do not undo what the last one saved', async () => {
+  const [a, b, c] = [await mac(), await mac(), await mac()], s = stick(), garden = project(s, 'Garden'); fs.cpSync(project(s), garden, { recursive: true });
+  (await cutOff(a, s, called((await a.ask('openProject', project(s), s)).doc, 'From A')))(); (await cutOff(b, s, called((await b.ask('openProject', garden, s)).doc, 'From B')))();
+  await c.ask('save', called((await c.ask('openProject', project(s), s)).doc, 'From C'));
+  await b.ask('openProject', garden, s); await a.ask('openProject', garden, s); const r = await c.ask('openProject', project(s), s); assert.equal(first(r), 'From C'); assert.deepEqual(r.notes, []);
+});
+
+test('a SoundSwitch show can be removed after undo, and an empty one gives the first version back', async () => {
+  const m = await mac(), s = stick(), { doc } = await m.ask('open', s), next = await edited(m, doc), { from } = next.shows[0], file = path.join(project(s), `{${from.guid}}.ssfile`), was = fs.readFileSync(file), { doc: saved } = await m.ask('save', next); assert.ok(!fs.readFileSync(file).equals(was));
+  const { doc: undone } = follow({ ...saved, shows: [] }, saved, saved); assert.deepEqual(undone.back, [from]);
+  const r = await m.ask('save', { ...undone, shows: [{ id: 'e', name: 'Empty', song: from.guid, blocks: [] }] }); assert.ok(fs.readFileSync(file).equals(was));
+  const again = await m.ask('save', { ...r.doc, shows: saved.shows }); await m.ask('save', { ...again.doc, shows: [], back: [from], removed: [from.guid] }); assert.ok(!fs.existsSync(file));
 });

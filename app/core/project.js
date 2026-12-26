@@ -182,7 +182,7 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
   }
   // Songs that were only added so far come along too. They have no show, so they get no ID yet.
   if (location) for (const song of doc.songs) if (song.mp3 && !mp3s[song.guid] && !lost.includes(song.title)) { if (fs.existsSync(song.mp3)) mp3s[song.guid] = place(song); else lost.push(song.title); }
-  for (const from of base ? doc.back ?? [] : []) if (!doc.shows.some((s) => s.song === from.guid)) { const data = originalFile(from); if (hashOf(data) !== from.hash) throw new Error('The SoundSwitch original of a show is damaged. Restore a backup'); inProject[`{${from.guid}}.ssfile`] = data; }
+  for (const from of base ? doc.back ?? [] : []) if (!doc.shows.some((s) => s.song === from.guid && !isEmpty(s)) && !doc.removed?.includes(from.guid)) { const data = originalFile(from); if (hashOf(data) !== from.hash) throw new Error('The SoundSwitch original of a show is damaged. Restore a backup'); inProject[`{${from.guid}}.ssfile`] = data; }
 
   for (const { s, data, show, blocks } of originals) named(s, () => {
     const { show: changed } = editShow(show, blocks, s.from, { setup, lights: doc.lights, id: doc.id }), now = base.guids.has(s.from.guid) ? showFile(base, s.from.guid) : null;

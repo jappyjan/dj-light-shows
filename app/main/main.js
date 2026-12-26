@@ -10,7 +10,7 @@ import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlac
 import { forStick, readTags } from '../core/mp3.js';
 import { pictureOf, rangesOf } from '../core/picture.js';
 import { copyFolder, exportTo, inside, newProject, openShow, originalOf, previewShow, slashes, withPositions } from '../core/project.js';
-import { backups, hashOf, inWords, plainly, repairAll, SaveError } from '../core/saving.js';
+import { backups, hashOf, inWords, markOf, plainly, repairAll, SaveError } from '../core/saving.js';
 import { applyLights, describeCues, emptySetup } from '../core/setup.js';
 
 let window = null, leaving = false;
@@ -24,7 +24,8 @@ const workFile = (key) => { if (!/^[0-9A-F-]{36}$/.test(key)) throw new Error('U
 const settings = (more) => { const file = path.join(own(), 'app.json'), all = { ...readJson(file), ...more }; if (more) writeJson(file, all); return all; };
 const store = (location) => (key) => backups(path.join(own('backups'), key), location);
 /** Before anything in a location is read or written: puts a save right that was cut off. Gives what repairAll says. */
-const mend = (location) => { try { return location ? repairAll(own('backups'), location) : null; } catch (e) { throw plainly(e, location); } };
+let mendedSave = null;
+const mend = (location) => { try { const save = location && markOf(location), r = location ? repairAll(own('backups'), location) : null; if (r) mendedSave = save; return r; } catch (e) { throw plainly(e, location); } };
 /** The same before a save. As long as a save that was cut off waits for a locked place, nothing new goes on top of it. */
 const mendFirst = (location) => { if (mend(location) === 'locked') throw new SaveError('readonly', 'This location cannot be written to. Choose Save As, or unlock it'); };
 const CUT = {
@@ -127,20 +128,21 @@ function follow(work, key) {
   return { ...o, seen };
 }
 /**
- * A stick can come back under another path: when a folder with its name was left behind, the Mac calls it "STICK 1". Then the work and the backups
- * that are kept for it go along. Only when it is surely the same one: the old path is gone, and either the files are what they were or the save
- * that was cut off there is one of ours.
+ * A stick can come back under another path: when a folder with its name was left behind, the Mac calls it "STICK 1". Then it gets the work and the
+ * backups that are kept for it: when the old path is gone, the name fits, and either the files are what they were or the save that was cut off
+ * there was one of this project. A second stick can be just the same, so nothing is taken away from the old path.
  */
 function adopt(o, cut) {
-  const to = workFile(o.key), stick = (d) => path.basename(d).normalize('NFC').replace(/ \d+$/, ''), rel = (location, dir) => path.relative(location, dir).normalize('NFC');
-  if (!o.base.id || readJson(to)?.dirty) return;
-  for (const n of fs.readdirSync(own('projects')).filter((x) => x.endsWith('.json') && x !== path.basename(to))) {
-    const file = path.join(own('projects'), n), w = readJson(file), key = n.slice(0, -5);
-    if (w?.project !== o.base.id || !w.doc || !w.dir || !w.location || fs.existsSync(w.dir) || rel(w.location, w.dir) !== rel(o.location, o.base.dir) || stick(w.location) !== stick(o.location) || !(['back', 'done', 'left'].includes(cut) || isDeepStrictEqual(w.seen, o.seen))) continue;
+  const to = workFile(o.key), rel = (location, dir) => path.relative(location, dir).normalize('NFC'), counted = (a, b) => a === b || (a.startsWith(`${b} `) && /^\d+$/.test(a.slice(b.length + 1)));
+  const alike = (...dirs) => { const [a, b] = dirs.map((d) => path.basename(d).normalize('NFC')); return counted(a, b) || counted(b, a); };
+  if (!o.base.id || fs.existsSync(to)) return;
+  for (const n of fs.readdirSync(own('projects')).filter((x) => x.endsWith('.json'))) {
+    const w = readJson(path.join(own('projects'), n)), key = n.slice(0, -5);
+    if (w?.project !== o.base.id || !w.doc || !w.dir || !w.location || fs.existsSync(w.dir) || rel(w.location, w.dir) !== rel(o.location, o.base.dir) || !alike(w.location, o.location)) continue;
+    if (!isDeepStrictEqual(w.seen, o.seen) && !(cut && mendedSave && store(o.location)(key).has(mendedSave))) continue;
     const songs = w.doc.songs.map((s) => { const at = s.mp3 && inside(w.location, s.mp3); return at ? { ...s, mp3: path.join(o.location, at) } : s; }), [from, there] = [key, o.key].map((k) => path.join(own('backups'), k));
-    if (fs.existsSync(from) && !fs.existsSync(there)) fs.renameSync(from, there);
+    if (fs.existsSync(from) && !fs.existsSync(there)) fs.cpSync(from, there, { recursive: true });
     if (w.dirty) writeJson(to, { ...w, dir: o.base.dir, location: o.location, doc: { ...w.doc, base: o.base.dir, songs } });
-    fs.rmSync(file, { force: true });
     return;
   }
 }
