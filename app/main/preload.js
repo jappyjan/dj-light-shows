@@ -1,8 +1,11 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
-const names = ['recent', 'create', 'open', 'openRecent', 'save', 'search', 'addSong', 'attachSong', 'readSong', 'openShow', 'original', 'export', 'reveal'];
-contextBridge.exposeInMainWorld('api', Object.fromEntries(names.map((n) => [n, async (...args) => {
-  const { ok, value, message } = await ipcRenderer.invoke(n, ...args);
-  if (!ok) throw new Error(message);
-  return value;
-}])));
+const names = ['start', 'recent', 'create', 'open', 'openProject', 'openRecent', 'close', 'discard', 'reload', 'leave', 'keep', 'save', 'saveAs', 'export', 'backups', 'restore', 'reveal', 'songs', 'song', 'pickSongs', 'addFiles', 'attach', 'readSong', 'openShow', 'original', 'preview', 'ranges', 'live'];
+const events = ['menu', 'library', 'live', 'dmx'];
+contextBridge.exposeInMainWorld('bridge', {
+  ...Object.fromEntries(names.map((n) => [n, (...args) => ipcRenderer.invoke(n, ...args)])),
+  /** Calls `go` whenever something happens. Gives back a function that stops it. */
+  on: (what, go) => { if (!events.includes(what)) return () => {}; const f = (_, value) => go(value); ipcRenderer.on(what, f); return () => ipcRenderer.off(what, f); },
+  /** Where a file that was dropped on the window is. */
+  pathOf: (file) => webUtils.getPathForFile(file),
+});
