@@ -10,6 +10,12 @@ const OPEN = 43, CLOSED = 44, STROBE = 46;
 const WARM = [255, 227, 176], WHITE = [255, 255, 255];
 /** How the lamps beside red, green and blue look on a screen. */
 const LAMPS = { white: [255, 244, 229], amber: [255, 140, 26], uv: [123, 45, 255] };
+/** The same for the names the lamps have in a block. */
+export const LAMP_COLOURS = { 'white lamp': LAMPS.white, 'amber lamp': LAMPS.amber, uv: LAMPS.uv };
+/** Red, green and blue from 0 to 255 together with the other lamps, `share(does)` from 0 to 1. Can go over 255. */
+const mixed = (rgb, share) => rgb.map((v, i) => Object.entries(LAMPS).reduce((n, [d, lamp]) => n + share(d) * lamp[i], v));
+/** A colour as SoundSwitch keeps it, with its amber, white and UV lamps, as one colour for the screen. */
+export const screenColour = (colour, extra) => mixed([16, 8, 0].map((s) => (colour >>> s) & 255), (d) => ((extra >>> { amber: 24, white: 16, uv: 8 }[d]) & 255) / 255).map((v) => Math.min(255, Math.round(v)));
 const clamp = (x) => Math.max(0, Math.min(1, x));
 
 /** What every part of every light does, as a Map from row to { level, colour, strobe, pan, tilt, relays, haze, smoke, laser, gobo }. */
@@ -25,10 +31,7 @@ function partOf(values, l, p, ranges) {
   const s = { level: 0, colour: WHITE, strobe: 0, pan: fine('pan'), tilt: fine('tilt'), relays: p.channels.filter((c) => c.does === 'relay').map((c) => ({ name: c.name, on: raw(c) > 127 })), haze: share('hazer'), smoke: share('smoke'), laser: Math.max(0, ...p.channels.filter((c) => c.does === 'laser').map((c) => raw(c) / 255)), gobo: of('gobo') ? raw(of('gobo')) : 0 };
   const mixes = ['red', 'green', 'blue', 'white', 'amber', 'uv'].filter((d) => of(d)), dimmer = of('brightness') ? share('brightness') : null, wheel = of('wheel');
   if (mixes.length) {
-    const sum = [0, 0, 0];
-    for (const [i, d] of ['red', 'green', 'blue'].entries()) sum[i] += share(d) * 255;
-    for (const d of ['white', 'amber', 'uv']) for (let i = 0; i < 3; i++) sum[i] += share(d) * LAMPS[d][i];
-    const top = Math.max(...sum);
+    const sum = mixed(['red', 'green', 'blue'].map((d) => share(d) * 255), share), top = Math.max(...sum);
     // The colour channels say how bright it is, together with the brightness channel where there is one.
     s.colour = top > 0 ? sum.map((v) => Math.round(v / top * 255)) : WHITE;
     s.level = clamp(top / 255) * (dimmer ?? 1);

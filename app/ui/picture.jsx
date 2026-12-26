@@ -95,7 +95,8 @@ export function StageView({ stage, lights, view = 'front', frame = null, running
         const calmed = calm.matches && flickers(mem, special, t), flash = (s?.strobe > 0 && special > 0) || calmed, on = calmed ? mem.high : flash && !calm.matches && (t / 1000 * (3 + s.strobe * 15)) % 1 > 0.5 ? 0 : special, rgb = kind === 'laser' && !(s?.colour && s.colour.some((c) => c !== 255)) ? [51, 224, 111] : kind === 'switch' ? [126, 224, 166] : (calmed && special <= 0.15 && mem.colour) || (s?.colour ?? WHITE);
         if (special > 0.15) mem.colour = rgb;
         el.style.setProperty('--c', `rgb(${rgb.join(' ')})`); el.style.setProperty('--l', now ? on.toFixed(3) : 0); el.style.color = `rgb(${rgb.join(' ')})`;
-        const b = beam(top ? { ...place, turn: 0 } : place, s, view), ray = el.lastChild;
+        const sign = el.querySelector('.relay'); if (sign) sign.dataset.on = s?.relays.some((r) => r.on) ? 'on' : '';
+        const b = beam(top ? { ...place, turn: 0 } : place, s, view), ray = el.querySelector('.beam');
         ray.style.opacity = now ? (on * (kind === 'hazer' ? 0.7 : 0.95)).toFixed(3) : 0;
         ray.setAttribute('transform', ['uv', 'hazer', 'switch'].includes(kind) ? '' : `rotate(${b.angle.toFixed(1)}) scale(1 ${b.length.toFixed(2)})`);
         el.dataset.strobe = flash && calm.matches ? 'on' : '';
@@ -133,6 +134,7 @@ export function StageView({ stage, lights, view = 'front', frame = null, running
             <g transform={`scale(${small}) ${flip && !['uv', 'hazer', 'switch', 'laser'].includes(kinds.get(part.row)) ? 'rotate(180)' : ''} translate(-32 ${flip ? -32 : top ? -32 : -52})`}><Fixture kind={kinds.get(part.row)} /></g>
             <path className="strobe" d="M4 -34L-12 -10H-3L-6 12L12 -14H2z" fill="#fff" stroke="#000" />
             <g className="beam" color="inherit"><Beam kind={kinds.get(part.row)} top={top} fill={`${id}${part.row}`} /></g>
+            {kinds.get(part.row) !== 'switch' && part.channels.some((c) => c.does === 'relay') && <circle className="relay" cx="14" cy={flip ? 14 : -26} r="5" />}
           </g>)}
         </g>
         {edit && <rect className="ring" x={-wide / 2 - 8} y={top ? -26 : low - (flip ? 22 : 34)} width={wide + 16} height={top ? 52 : 50} rx="8" vectorEffect="non-scaling-stroke" />}

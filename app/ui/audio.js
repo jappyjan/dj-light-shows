@@ -2,7 +2,9 @@
 import { api } from './api.js';
 
 const RATE = 44100, STEP = 5; // STEP: milliseconds per point of the picture
-const loaded = new Map();
+const loaded = new Map(), KEEP = 2;
+/** A song that is ready to play takes a lot of memory, so only the last ones are kept. */
+export const forgetAudio = (keep = 0) => { for (const f of [...loaded.keys()].slice(0, Math.max(0, loaded.size - keep))) loaded.delete(f); };
 
 /** Finds tempo, first beat and parts, away from the window so that nothing freezes. With `known` ({ bpm, first }) only the parts. */
 let helper = null, asked = 0;
@@ -17,7 +19,7 @@ function listen(samples, known = null) {
   });
 }
 
-/** { buffer, peaks, step, ms } of an MP3. The file is read once. */
+/** { buffer, peaks, step, ms } of an MP3. */
 export function readAudio(file) {
   if (!loaded.has(file)) loaded.set(file, (async () => {
     const data = await api.readSong(file), buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
@@ -29,7 +31,9 @@ export function readAudio(file) {
     for (let i = 0; i < peaks.length; i++) peaks[i] /= top;
     return { buffer, peaks, step: STEP, ms: buffer.length / RATE * 1000, listen: (known) => listen(mono, known) };
   })().catch((e) => { loaded.delete(file); throw new Error(e.name === 'EncodingError' ? 'This MP3 cannot be played. Choose another file' : e.message); }));
-  return loaded.get(file);
+  const mine = loaded.get(file);
+  loaded.delete(file); loaded.set(file, mine); forgetAudio(KEEP);
+  return mine;
 }
 
 export class Player {

@@ -3,10 +3,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { effectOf, EFFECTS, effectsFor, fill, isMove, lay, pattern, repeat } from '../core/looks.js';
 import { contentOf, levelAt, lookAt, originalColours } from '../core/original.js';
 import { commonTracks, EXTRA, FULL, isEvent, isLook, SHAPES } from '../core/timeline.js';
+import { screenColour } from '../core/dmx.js';
 import { Colours, css, Effects, makeEffect, Movement, PALETTE } from './looks.jsx';
 import { Canvas, Choice, clamp, count, Icon, newId, NumberField, Sheet, Slider, typing, useFrame, useKey, Wave } from './parts.jsx';
 
-const HEAD = 150, INK = 'rgba(10,10,14,.84)', isValue = (t) => t.kind === 'relay' || t.kind === 'value', event = (t) => t && t.kind !== 'none' && isEvent(t);
+const HEAD = 150, INK = 'rgba(10,10,14,.84)', percent = (b) => `${Math.round((b.value ?? 255) / 2.55)}%`, STRENGTH = ['hazer', 'smoke', 'laser'], isValue = (t) => t.kind === 'relay' || t.kind === 'value', event = (t) => t && t.kind !== 'none' && isEvent(t);
 const EVERY = [[0.25, '¼ beat'], [0.5, '½ beat'], [1, 'Beat'], [2, '2 beats'], [4, 'Bar'], [8, '2 bars']], everyOf = (b) => b.every || (b.move === 'swell' ? 4 : 1);
 /** Beats as "bar 3" or "bar 3, beat 2". */
 const spot = (at) => { const beat = Math.round(at * 100) / 100; return `bar ${Math.floor(beat / 4) + 1}${beat % 4 ? `, beat ${Math.round((beat % 4 + 1) * 100) / 100}` : ''}`; }, long = (beats) => (beats % 4 === 0 ? count(beats / 4, 'bar') : count(Math.round(beats * 100) / 100, 'beat'));
@@ -27,11 +28,7 @@ function skin(b, track, ppb) {
   images.push(list.length > 1 && step >= 3 ? `repeating-linear-gradient(90deg, ${b.blend ? [...list, list[0]].map((c, i) => `${c} ${i * step}px`).join(', ') : list.map((c, i) => `${c} ${i * step}px ${(i + 1) * step}px`).join(', ')})` : `linear-gradient(90deg, ${list[0]}, ${list.at(-1)})`);
   return images.join(', ');
 }
-/** Red, green, blue plus the amber, white and UV lamps, as one colour for the screen. */
-function onScreen(colour, extra) {
-  const add = [[0xff8c1a, extra >>> 24], [0xfff4e5, (extra >>> 16) & 255], [0x7b2dff, (extra >>> 8) & 255]];
-  return `rgb(${[16, 8, 0].map((s) => Math.min(255, Math.round(((colour >>> s) & 255) + add.reduce((n, [c, x]) => n + ((c >>> s) & 255) * x / 255, 0)))).join(' ')})`;
-}
+const onScreen = (colour, extra) => `rgb(${screenColour(colour, extra).join(' ')})`;
 /** Brightness as height, colour as colour, from `a` to `z` in milliseconds. */
 function paint(g, w, h, a, z, at) {
   for (let x = 0; x < w; x += 2) { const s = at(a + x / w * (z - a)), top = Math.min(1, s.level / FULL) * h; if (top < 0.5) continue; g.fillStyle = s.kind === 'uv' ? css('uv') : (s.colour & 0xffffff) || s.extra ? onScreen(s.colour, s.extra) : '#d8d3c8'; g.fillRect(x, h - top, 2, top); }
@@ -44,12 +41,14 @@ function Recording({ original, venue, block, track }) {
 
 export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, everyone, player, beatOf, msOf, last, picture, original, say, cues, go }) {
   const [bars, setBars] = useState(4), [step, setStep] = useState(1), [start, setStart] = useState(Math.floor(part.from / 4) * 4), [chosen, setChosen] = useState(new Set()), [row, setRow] = useState('all'), [brush, setBrush] = useState({ ...EFFECTS.flash.block, level: 100, colours: [] }), [drag, setDrag] = useState(null), [more, setMore] = useState(false), [pat, setPat] = useState(false), [recent, setRecent] = useState({}), [wide, setWide] = useState(600);
-  const area = useRef(null), line = useRef(null), clip = useRef([]), follow = useRef(true), from = show.from;
+  const area = useRef(null), line = useRef(null), nudge = useRef(null), [clip, setClip] = useState([]), follow = useRef(true), from = show.from;
   useEffect(() => { setStart(Math.floor(part.from / 4) * 4); }, [part.id]);
   useLayoutEffect(() => { const el = area.current, go = () => setWide(Math.max(200, el.clientWidth - HEAD)), size = new ResizeObserver(go); size.observe(el); go(); return () => size.disconnect(); }, []);
   const span = bars * 4, ppb = wide / span, end = start + span, limit = Math.max(0, Math.ceil(last / 4) * 4 - span), jump = (b) => { follow.current = false; setStart(clamp(Math.round(b / 4) * 4, 0, limit)); };
   const blocks = show.blocks, common = useMemo(() => commonTracks(tracks, { main: false, cues: !!from && cues.length > 0 }), [tracks, from, cues]), extras = useMemo(() => [...common, ...tracks.filter((t) => t.extra)], [common, tracks]);
   const rows = [everyone, ...lights.flatMap((t) => [t, ...extras.filter((x) => x.row === t.row && (more || blocks.some((b) => b.track === x.id)))]), ...extras.filter((x) => !lights.some((t) => t.row === x.row) && (more || isValue(x) || blocks.some((b) => b.track === x.id)))];
+  /** A row that is not below the light it belongs to, so it says whose it is. */
+  const alone = (t) => !isLook(t) && t.kind !== 'none' && !lights.some((l) => l.row === t.row);
   const rowOf = (b) => (b.track === 'main' ? 'all' : b.track), trackOf = (b) => rows.find((t) => t.id === rowOf(b)), picked = blocks.filter((b) => chosen.has(b.id)), first = picked[0], track = (first && trackOf(first)) ?? rows.find((t) => t.id === row) ?? everyone, plain = isLook(track) || track.kind === 'none', label = (t) => (t.extra || (t.of && !isLook(t) && t.kind !== 'none') ? `${t.of}: ${t.name}` : t.name);
   const setBlocks = (make, merge) => setShow((s) => ({ ...s, blocks: make(s.blocks).map((b) => (b.track === 'main' && b.move !== 'original' ? { ...b, track: 'all' } : b)) }), merge);
 
@@ -101,20 +100,28 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
     else if (drag.kind === 'box') { const [a, z] = [Math.min(drag.at, drag.to), Math.max(drag.at, drag.to)], lanes = [...area.current.querySelectorAll('.lane')].filter((el) => { const r = el.getBoundingClientRect(); return r.top < Math.max(drag.y, drag.y2) && r.bottom > Math.min(drag.y, drag.y2); }).map((el) => el.dataset.row); setChosen(new Set([...drag.ids, ...blocks.filter((b) => lanes.includes(rowOf(b)) && b.move !== 'original' && b.from < z && b.to > a).map((b) => b.id)])); }
     else if (drag.by) setBlocks((l) => lay(l, l.filter((b) => drag.ids.has(b.id)).map(moved), drag.ids));
   };
-  const copy = () => { if (picked.length) { const at = Math.floor(Math.min(...picked.map((b) => b.from)) / 4) * 4; clip.current = picked.map((b) => ({ ...b, by: b.from - at })); say(`${count(picked.length, 'block')} copied`); } };
-  const paste = () => { const list = clip.current; if (!list.length) return; const now = beatOf(player.position()), at = now >= start && now < end ? Math.floor(now / 4 + 1e-6) * 4 : start, add = list.map(({ by, ...b }) => ({ ...b, id: newId(), from: at + by, to: Math.min(last, at + by + b.to - b.from) })).filter((b) => b.to > b.from && rows.some((t) => t.id === rowOf(b))); setBlocks((l) => lay(l, add)); setChosen(new Set(add.map((b) => b.id))); };
+  const copy = () => { if (picked.length) { const at = Math.floor(Math.min(...picked.map((b) => b.from)) / 4) * 4; setClip(picked.map((b) => ({ ...b, by: b.from - at }))); say(`${count(picked.length, 'block')} copied`); } };
+  const paste = () => { const list = clip; if (!list.length) return; const now = beatOf(player.position()), at = now >= start && now < end ? Math.floor(now / 4 + 1e-6) * 4 : start, add = list.map(({ by, ...b }) => ({ ...b, id: newId(), from: at + by, to: Math.min(last, at + by + b.to - b.from) })).filter((b) => b.to > b.from && rows.some((t) => t.id === rowOf(b))); setBlocks((l) => lay(l, add)); setChosen(new Set(add.map((b) => b.id))); };
   const cut = () => { const at = Math.round(beatOf(player.position()) / step) * step, hit = picked.filter((b) => at > b.from + 1e-6 && at < b.to - 1e-6); if (!hit.length) return say('First click above the rows, where you want to cut'); setBlocks((l) => l.flatMap((b) => (hit.includes(b) ? [{ ...b, to: at }, { ...b, id: newId(), from: at, ...(b.src ? { src: { ...b.src, at: b.src.at + at - b.from } } : {}) }] : [b]))); };
   useKey((e) => {
     if (typing(e) || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     if (e.metaKey && k === 'c' && picked.length) { e.preventDefault(); copy(); }
-    if (e.metaKey && k === 'v' && clip.current.length) { e.preventDefault(); paste(); }
+    if (e.metaKey && k === 'v' && clip.length) { e.preventDefault(); paste(); }
     if (e.metaKey && k === 'a') { e.preventDefault(); setChosen(new Set(blocks.filter((b) => b.move !== 'original' && b.from < part.to && b.to > part.from).map((b) => b.id))); }
     if (k === 'escape') setChosen(new Set());
     if (!picked.length || e.metaKey) return;
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); remove(); }
     const d = { arrowleft: -step, arrowright: step }[k];
-    if (d && !e.target.matches('input, [role=slider]')) { e.preventDefault(); const size = e.shiftKey, lo = Math.min(...picked.map((b) => b.from)), hi = Math.max(...picked.map((b) => b.to)); if ((!size && lo + d < 0) || hi + d > last || (size && picked.some((b) => b.to + d <= b.from))) return; setBlocks((l) => lay(l, l.filter((b) => chosen.has(b.id)).map((b) => (size ? { ...b, to: b.to + d } : { ...b, from: b.from + d, to: b.to + d })), chosen), `keys ${first.id}`); }
+    if (d && !e.target.matches('input, [role=slider]')) {
+      e.preventDefault();
+      // Every press counts from where the blocks were first, so what they only pass on their way stays.
+      const size = e.shiftKey, was = nudge.current, on = was && was.out === blocks && was.size === size ? was : { base: blocks, by: 0, size }, by = on.by + d, mine = on.base.filter((b) => chosen.has(b.id));
+      if ((!size && Math.min(...mine.map((b) => b.from)) + by < 0) || Math.max(...mine.map((b) => b.to)) + by > last || (size && mine.some((b) => b.to + by <= b.from))) return;
+      const out = lay(on.base, mine.map((b) => (size ? { ...b, to: b.to + by } : { ...b, from: b.from + by, to: b.to + by })), chosen);
+      nudge.current = { ...on, by, out };
+      setShow((s) => ({ ...s, blocks: out }), `keys ${first.id}`);
+    }
   });
   useFrame(player, (ms) => {
     const b = beatOf(ms);
@@ -128,18 +135,20 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
   const pour = (every, size) => { const t = plain ? track : everyone, b = fresh(t), add = fill((f, to) => ({ ...b, ...(b.every && every && b.move !== 'swell' ? { every: Math.min(b.every, to - f) } : {}), id: newId(), track: t.id, from: f, to }), part.from, part.to, every || part.to - part.from, size || part.to - part.from); setBlocks((l) => lay(room(l, t.id, isMove(b) ? 'move' : 'on'), add)); setChosen(new Set()); };
   const short = ['pulse', 'fadein', 'fadeout'].includes(brush.move) ? 1 : 0.5;
   const drawn = [...blocks.map(moved), ...(drag?.kind === 'new' ? [{ ...fresh(drag.track), id: 'new', track: drag.track.id, from: drag.from, to: drag.to }] : [])].filter((b) => b.to > start && b.from < end).sort((a, b) => (b.move === 'original') - (a.move === 'original'));
+  /** What these bars have, and which of it only runs where it has a block. */
+  const here = blocks.filter((b) => b.move !== 'original' && b.from < end && b.to > start), risky = [...new Set(here.map(trackOf).filter((t) => t && (t.risky || t.kind === 'relay')).map((t) => t.of ?? t.name))];
   const recorded = first?.move === 'original', shown = first ?? (plain ? fresh(track) : null), can = plain ? effectsFor(track, everyone.moves) : [];
 
   return <div className="beats">
     <div className="grid-side">
       <div className="line"><span className="seg small"><button aria-label="Bars before" disabled={start <= 0} onClick={() => jump(start - span)}><Icon n="back" size={16} /></button><button aria-label="Bars after" disabled={start >= limit} onClick={() => jump(start + span)}><Icon n="next" size={16} /></button></span>
         <Choice small label="Bars on the screen" value={bars} onChange={(b) => { setBars(b); setStart((s) => clamp(s, 0, Math.max(0, Math.ceil(last / 4) * 4 - b * 4))); }} list={[[2, '2'], [4, '4'], [8, '8 bars']]} /><Choice small label="Step" value={step} onChange={setStep} list={[[1, '1'], [0.5, '½'], [0.25, '¼ beat']]} />
-        <button onClick={() => { setBlocks((l) => repeat(l, start, span, start, part.to, newId)); say(`Repeats to the end of ${part.name}`); }} disabled={end >= part.to || !blocks.some((b) => b.move !== 'original' && b.from < end && b.to > start)}>Repeat these bars</button>
-        <button onClick={() => setPat(true)} disabled={!plain}>Pattern…</button><span className="grow" /><button aria-pressed={more} onClick={() => setMore(!more)}>More rows</button></div>
+        <button onClick={() => { setBlocks((l) => repeat(l, start, span, start, part.to, newId)); say(`Repeats to the end of ${part.name}${risky.length ? `. Also ${risky.join(', ')}` : ''}`); }} disabled={end >= part.to || !here.length} title={end >= part.to ? `There is nothing after these bars in ${part.name}` : !here.length ? 'There are no blocks in these bars' : undefined}>Repeat these bars</button>
+        <button onClick={() => setPat(true)} disabled={!plain} title={plain ? undefined : 'Choose the row of a light first'}>Pattern…</button><span className="grow" /><button aria-pressed={more} onClick={() => setMore(!more)}>More rows</button></div>
       <div className="grid" ref={area} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDrag(null)} style={{ '--beat': `${ppb}px`, '--head': `${HEAD}px`, '--cell': `${ppb * step}px` }}>
         <div className="ruler" onPointerDown={(e) => { const b = beatAt(e); if (b >= start) player.seek(msOf(b)); }}><span className="corner">{part.name}</span><Wave audio={song.mp3 ? player.audio : null} from={msOf(start)} to={msOf(end)} height={34} />{Array.from({ length: bars }, (_, i) => <b key={i} style={{ left: HEAD + i * 4 * ppb + 5 }}>{start / 4 + i + 1}</b>)}</div>
-        {rows.map((t) => <div key={t.id} className={`row${t.extra ? ' sub' : ''}${t.id === row ? ' on' : ''}`}>
-          <button className="row-head" title={label(t)} aria-pressed={t.id === row} onClick={() => { setRow(t.id); setChosen(new Set()); }}>{t.name}{t.kind === 'position' || t.kind === 'shape' || t.kind === 'cue' ? t.of && !t.extra && <small>{t.of}</small> : null}</button>
+        {rows.map((t) => <div key={t.id} className={`row${t.extra && !alone(t) ? ' sub' : ''}${t.id === row ? ' on' : ''}`}>
+          <button className="row-head" title={label(t)} aria-pressed={t.id === row} onClick={() => { setRow(t.id); setChosen(new Set()); }}>{t.name}{alone(t) && t.of && <small>{t.of}</small>}</button>
           <div className={`lane${effectsFor(t, everyone.moves).includes('move') && isLook(t) ? ' two' : ''}`} data-row={t.id} data-track={label(t)} onPointerDown={(e) => down(e, t)}>
             {picture && isLook(t) && (t.id !== 'all' || from) && <Canvas className="under" height="100%" deps={[picture, start, end, song.bpm, song.first, t.id]} draw={(g, w, h) => paint(g, w, h, msOf(start), msOf(end), (ms) => ({ ...(ms < 0 ? { level: 0 } : lookAt(picture.show, picture.venue, t.id === 'all' ? 'main' : t.id, ms)), kind: t.kind }))} />}
             <span className="cells" style={{ backgroundPositionX: 0 }} />
@@ -157,7 +166,7 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
     </div>
     <aside className="brush" aria-label="Block">
       <h3>{picked.length > 1 ? count(picked.length, 'block') : label(track)}</h3>
-      {picked.length > 0 && <div className="line"><button onClick={copy}>Copy</button><button onClick={cut}>Cut at line</button><button className="bad" onClick={remove}>Delete</button></div>}
+      {(picked.length > 0 || clip.length > 0) && <div className="line">{picked.length > 0 && <><button onClick={copy}>Copy</button><button onClick={cut}>Cut at line</button></>}{clip.length > 0 && <button onClick={paste}>Paste</button>}{picked.length > 0 && <button className="bad" onClick={remove}>Remove</button>}</div>}
       {plain ? <>
         <Effects list={can} all={more} value={shown && !recorded ? effectOf(shown) : null} onChange={choose} extra={first?.src && <button aria-pressed={recorded} onClick={() => edit({ move: 'original' })}>SoundSwitch</button>} />
         {recorded && <Swaps original={original} venue={from.venue} block={first} lamps={track.lamps} set={(swap) => edit({ swap })} />}
@@ -176,7 +185,7 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
 }
 
 /** What a block of a position, movement, switch or channel says. */
-const words = (b, t, positions, cues) => (t.kind === 'position' ? positions.find((p) => p.id === b.position)?.name ?? 'A position' : t.kind === 'shape' ? SHAPES[b.shape] ?? 'A movement' : t.kind === 'cue' ? b.cue.map((c) => cues.find((x) => x.id === c)?.name ?? 'A switch').join(', ') : t.kind === 'relay' ? 'On' : String(b.value ?? 255));
+const words = (b, t, positions, cues) => (t.kind === 'position' ? positions.find((p) => p.id === b.position)?.name ?? 'A position' : t.kind === 'shape' ? SHAPES[b.shape] ?? 'A movement' : t.kind === 'cue' ? b.cue.map((c) => cues.find((x) => x.id === c)?.name ?? 'A switch').join(', ') : t.kind === 'relay' ? 'On' : STRENGTH.includes(t.does) ? percent(b) : String(b.value ?? 255));
 
 /** Settings of a position, a movement, a saved switch or a channel. */
 function Extra({ block, track, edit, positions, cues, go }) {
@@ -184,7 +193,8 @@ function Extra({ block, track, edit, positions, cues, go }) {
   if (track.kind === 'position') return <><div className="chips">{positions.map((p) => <button key={p.id} aria-pressed={p.id === block.position} onClick={() => edit({ position: p.id })}>{p.name}</button>)}</div><button onClick={() => go('stage')}>Change positions</button></>;
   if (track.kind === 'cue') return <><p className="soft">Stays until the next one.</p><div className="chips">{cues.map((c) => { const on = block.cue.includes(c.id); return <button key={c.id} aria-pressed={on} onClick={() => edit({ cue: !on ? [...block.cue, c.id] : block.cue.length > 1 ? block.cue.filter((x) => x !== c.id) : block.cue })}>{c.name}</button>; })}</div></>;
   if (track.kind === 'relay') return <p className="soft">On for as long as the block.</p>;
-  if (track.kind === 'value') return <><NumberField label="Value, 0 to 255" value={block.value ?? 255} min={0} max={255} onChange={(value) => edit({ value }, 'value')} /><Slider label="Value" min={0} max={255} step={1} text={`${Math.round((block.value ?? 255) / 2.55)}%`} value={block.value ?? 255} onChange={(value) => edit({ value }, 'value')} /></>;
+  if (STRENGTH.includes(track.does)) return <Slider label="Strength" value={Math.round((block.value ?? 255) / 2.55)} min={5} onChange={(v) => edit({ value: Math.round(v * 2.55) }, 'value')} />;
+  if (track.kind === 'value') return <><NumberField label="Value, 0 to 255" value={block.value ?? 255} min={0} max={255} onChange={(value) => edit({ value }, 'value')} /><Slider label="Value" min={0} max={255} step={1} text={percent(block)} value={block.value ?? 255} onChange={(value) => edit({ value }, 'value')} /></>;
   const grows = block.speedTo !== undefined || block.sizeTo !== undefined, slide = (label, name) => <Slider label={label} value={Math.round(block[name] ?? 40)} onChange={(v) => edit({ [name]: v }, name)} />;
   return <><label className="field"><span>Movement</span><select value={block.shape} onChange={(e) => edit({ shape: Number(e.target.value) })}>{SHAPES.map((n, i) => <option key={n} value={i}>{n}</option>)}</select></label>{slide(grows ? 'Speed at the start' : 'Speed', 'speed')}{grows && slide('Speed at the end', 'speedTo')}{slide(grows ? 'Size at the start' : 'Size', 'size')}{grows && slide('Size at the end', 'sizeTo')}
     <div className="line"><button aria-pressed={!!block.reverse} onClick={() => edit({ reverse: !block.reverse })}>Other way</button><button aria-pressed={grows} onClick={() => edit(grows ? { speedTo: undefined, sizeTo: undefined } : { speedTo: block.speed ?? 40, sizeTo: block.size ?? 40 })}>Changes on the way</button></div></>;

@@ -1,8 +1,7 @@
-// The lights a person can add, what their channels usually are, and words for what a channel does.
-export const WORDS = {
-  brightness: 'Brightness', red: 'Red', green: 'Green', blue: 'Blue', white: 'White', amber: 'Amber', uv: 'UV', strobe: 'Strobe', pan: 'Left and right', tilt: 'Up and down', wheel: 'Colour wheel', gobo: 'Pattern',
-  relay: 'Switch', hazer: 'Haze', smoke: 'Smoke', laser: 'Laser', other: 'Something else',
-};
+// The lights a person can add, and what their channels usually are.
+import { WORDS } from '../core/lights.js';
+
+export { WORDS };
 export const GROUPS = [['Light', ['brightness', 'red', 'green', 'blue', 'white', 'amber', 'uv', 'strobe']], ['Movement', ['pan', 'tilt', 'wheel', 'gobo']], ['Things', ['relay', 'hazer', 'smoke', 'laser', 'other']]];
 export const named = (does, i, all) => { const word = WORDS[does], same = all.filter((d) => d === does).length; return same > 1 ? `${word} ${all.slice(0, i + 1).filter((d) => d === does).length}` : word; };
 

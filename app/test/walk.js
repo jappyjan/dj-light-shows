@@ -76,7 +76,7 @@ if (part === 'scratch') {
   await page.locator('.part').first().waitFor(); assert.ok(await page.locator('.part').count() > 1, 'parts are found');
   await button('Details').click(); assert.ok(Math.abs(Number(await page.getByLabel('Tempo').inputValue()) - 124) < 0.01, 'the tempo is found'); await button('Look').click();
   await button('House party').click(); await page.locator('.part').nth(1).click(); await button('Drop').click(); await page.getByLabel('Part', { exact: true }).fill('Big one');
-  const edge = page.getByRole('slider', { name: 'Border after Part 1' }), was = Number(await edge.getAttribute('aria-valuenow')); await edge.focus(); await page.keyboard.press('ArrowRight'); assert.equal(Number(await edge.getAttribute('aria-valuenow')), was + 4);
+  const edge = page.getByRole('slider', { name: 'Border after Part 1' }), was = Number(await edge.getAttribute('aria-valuenow')); await edge.focus(); const to = () => edge.getAttribute('aria-valuenow').then(Number); await page.keyboard.press('ArrowRight'); assert.equal(await to(), was + 1); await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('ArrowLeft'); assert.equal(await to(), was + 4);
   await page.getByRole('combobox', { name: 'For' }).selectOption({ label: 'LED spot 2' }); await button('On').click(); await button('Green').click(); await page.waitForTimeout(300); await shot('7-look');
 
   // Beats

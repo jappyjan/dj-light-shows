@@ -14,8 +14,8 @@ import { useTry } from './see.js';
 const lightId = (what) => (String(what).startsWith('light ') ? Number(what.slice(6)) : null), HALF = 0x7fffffff;
 export const movers = (lights) => lights.flatMap((l) => l.parts.filter((p) => abilities(l, p).moves).map((p) => ({ row: p.row, name: l.parts.length > 1 ? p.name : l.name })));
 
-export function Stage({ doc, change, say, stages, stage, setStageId, wantAdd, about }) {
-  const [taken, setChosen] = useState(new Set()), [adding, setAdding] = useState(wantAdd || !doc.lights.length), [draft, setDraft] = useState(null), [things, setThings] = useState(false), [views, setViews] = useState('front'), [snap, setSnap] = useState(true), [look, setLook] = useState('chill'), [zoom, setZoom] = useState({ front: [1, 0, 0], top: [1, 0, 0] }), [pull, setPull] = useState(null), [box, setBox] = useState(null), [position, setPosition] = useState(null), drag = useRef(null), area = useRef(null);
+export function Stage({ doc, change, say, stages, stage, setStageId, about }) {
+  const [taken, setChosen] = useState(new Set()), [adding, setAdding] = useState(!doc.lights.length), [draft, setDraft] = useState(null), [things, setThings] = useState(false), [views, setViews] = useState('front'), [snap, setSnap] = useState(true), [look, setLook] = useState('chill'), [zoom, setZoom] = useState({ front: [1, 0, 0], top: [1, 0, 0] }), [pull, setPull] = useState(null), [box, setBox] = useState(null), [position, setPosition] = useState(null), drag = useRef(null), area = useRef(null);
   // After an undo, something that was chosen can be gone.
   const chosen = useMemo(() => new Set([...taken].filter((w) => (lightId(w) === null ? stage.items.some((i) => i.id === w) : doc.lights.some((l) => l.id === lightId(w))))), [taken, stage.items, doc.lights]);
   const wrong = problems(doc.lights), tried = useTry(doc, look), step = snap ? 0.1 : 0;
@@ -139,13 +139,13 @@ export function Stage({ doc, change, say, stages, stage, setStageId, wantAdd, ab
           : item ? <Thing key={item.id} {...{ item, setStage, remove, copy, back: () => choose() }} />
             : chosen.size > 1 ? <><Top back={() => choose()} title={`${chosen.size} things`} /><div className="buttons"><button onClick={copy}>Copy</button><button className="bad" onClick={remove}>Remove</button></div><p className="soft">Drag to move them together.</p></>
               : <>
-                <Stages {...{ doc, change, stages, stage, setStageId }} />
+                <Stages {...{ doc, change, say, stages, stage, setStageId }} />
                 <h2>Lights</h2>
                 {wrong.length > 0 && <p className="wrong" role="alert">{wrong[0].text}</p>}
                 <ul className="list">{doc.lights.map((l) => <li key={l.id}><button onClick={() => choose(`light ${l.id}`)}><Fixture kind={l.parts.length > 1 ? 'bar' : pictureKind(l)} size={30} /><b>{l.name || 'No name'}</b><Display n={l.address + 1} small /></button></li>)}</ul>
                 <button className="main" onClick={() => setAdding(true)}><Icon n="plus" size={18} />Add a light</button>
                 <button onClick={() => setThings(true)}><Icon n="plus" size={18} />Add to the stage</button>
-                {movers(doc.lights).length > 0 && <Positions {...{ doc, change, position, setPosition }} />}
+                {movers(doc.lights).length > 0 && <Positions {...{ doc, change, say, position, setPosition }} />}
               </>}
     </aside>
     <div className="stage-area">
@@ -169,12 +169,12 @@ const Top = ({ back, title }) => <div className="panel-top"><button className="i
 const Display = ({ n, small }) => <span className={`display${small ? ' small' : ''}`} aria-label={`Number ${n}`}><i>A</i>{String(n).padStart(3, '0')}</span>;
 const ThingIcon = ({ kind }) => { const i = newItem(kind, 'x'), w = Math.min(i.w, 2.6), tall = i.h + (kind === 'desk' ? 0.8 : 0); return <span className="thing-icon" aria-hidden="true"><StageView stage={{ items: [{ ...i, x: 0, y: kind === 'truss' ? 1 : 0, w, label: undefined }], places: {} }} lights={[]} zoom={Math.min(8 / (w + 0.7), 5 / (tall + 0.7))} move={[0, 1.5 - (kind === 'truss' ? 1 : tall / 2)]} /></span>; };
 
-function Stages({ doc, change, stages, stage, setStageId }) {
+function Stages({ doc, change, say, stages, stage, setStageId }) {
   const [asking, setAsking] = useState(null), [name, setName] = useState('');
   const set = (make) => change((d) => ({ ...d, stages: make(d.stages.length ? d.stages : [stage]) }));
   const save = (e) => { e.preventDefault(); const n = name.trim(); if (!n) return; if (asking === 'rename') set((l) => l.map((s) => (s.id === stage.id ? { ...s, name: n } : s))); else { const s = { ...(asking === 'copy' ? structuredClone(stage) : defaultStage(doc.lights)), id: newId(), name: n }; set((l) => [...l, s]); setStageId(s.id); } setAsking(null); };
   const ask = (what) => { setName(what === 'rename' ? stage.name : what === 'copy' ? `${stage.name} copy` : `Stage ${stages.length + 1}`); setAsking(what); };
-  return <div className="stage-pick"><label className="field"><span>Stage</span><select value={stage.id} onChange={(e) => { const v = e.target.value; if (v === '+new') ask('new'); else if (v === '+copy') ask('copy'); else if (v === '+rename') ask('rename'); else if (v === '+remove') { set((l) => l.filter((s) => s.id !== stage.id)); setStageId(null); } else setStageId(v); }}>
+  return <div className="stage-pick"><label className="field"><span>Stage</span><select value={stage.id} onChange={(e) => { const v = e.target.value; if (v === '+new') ask('new'); else if (v === '+copy') ask('copy'); else if (v === '+rename') ask('rename'); else if (v === '+remove') { set((l) => l.filter((s) => s.id !== stage.id)); setStageId(null); say(`“${stage.name}” removed. Undo brings it back`); } else setStageId(v); }}>
     {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}<hr /><option value="+new">New stage…</option><option value="+copy">Copy this stage…</option><option value="+rename">Rename…</option>{stages.length > 1 && <option value="+remove">Remove this stage</option>}</select></label>
     {asking && <Sheet title={{ new: 'New stage', copy: 'Copy this stage', rename: 'Rename this stage' }[asking]} close={() => setAsking(null)}><form onSubmit={save}><TextField label="Name" value={name} onChange={setName} autoFocus /><div className="foot"><button type="button" onClick={() => setAsking(null)}>Cancel</button><button className="main">OK</button></div></form></Sheet>}</div>;
 }
@@ -217,7 +217,7 @@ function Light({ light, doc, setLight, stage, setStage, remove, copy, back, wron
     {risky.length > 0 && <p className="soft">{light.parts.length > risky.length ? `${risky.map((p) => p.name.replace(` - ${light.name}`, '')).join(', ')}: only` : 'Only'} runs where you give it a block.</p>}
     <div className="buttons"><Choice label="How it is fixed" small value={upright ? 'stand' : 'hang'} onChange={(v) => put({ hang: v === 'hang' })} list={[['hang', 'Hanging'], ['stand', 'Standing']]} />{carrier && <button onClick={() => setStage((s) => detach(s, light.id))}>Take off {THINGS[carrier.kind].name[0].toLowerCase()}{THINGS[carrier.kind].name.slice(1)}</button>}</div>
     {moves && <div className="ticks"><label className="tick"><input type="checkbox" checked={!!place?.swapPan} onChange={(e) => put({ swapPan: e.target.checked })} />Swap left and right</label><label className="tick"><input type="checkbox" checked={!!place?.swapTilt} onChange={(e) => put({ swapTilt: e.target.checked })} />Swap up and down</label></div>}
-    <div className="buttons"><button onClick={copy} disabled={light.parts.length > 1}>Copy</button><button className="bad" onClick={remove}>Remove</button></div>
+    <div className="buttons"><button onClick={copy} disabled={light.parts.length > 1} title={light.parts.length > 1 ? 'A light with several parts cannot be copied' : undefined}>Copy</button><button className="bad" onClick={remove}>Remove</button></div>
     <details open={detailed || undefined}><summary>Details</summary>
       {place && <div className="exact"><NumberField label="Left, right" value={place.x} min={-20} max={20} step={0.01} suffix="m" onChange={(x) => put({ x, on: null }, 'x')} /><NumberField label="Height" value={place.y} min={0} max={20} step={0.01} suffix="m" onChange={(y) => put({ y, on: null }, 'y')} /><NumberField label="Front, back" value={place.z} min={-20} max={20} step={0.01} suffix="m" onChange={(z) => put({ z, on: null }, 'z')} /><NumberField label="Turn" value={place.turn ?? 0} min={-180} max={180} suffix="°" onChange={(turn) => put({ turn }, 'turn')} /><NumberField label="Lean" value={place.lean ?? 0} min={-180} max={180} suffix="°" onChange={(lean) => put({ lean }, 'lean')} /></div>}
       <Channels light={light} update={(make, merge) => setLight(light.id, make, merge)} />
@@ -246,10 +246,10 @@ function Thing({ item, setStage, remove, copy, back }) {
 }
 
 /** Places that all moving lights can point at. */
-function Positions({ doc, change, position, setPosition }) {
+function Positions({ doc, change, say, position, setPosition }) {
   const p = doc.positions.find((x) => x.id === position), list = movers(doc.lights), update = (make, merge) => change((d) => ({ ...d, positions: d.positions.map((x) => (x.id === position ? make(x) : x)) }), `${position} ${merge}`);
   const add = () => { const n = { id: newId().toUpperCase(), own: true, name: `Position ${doc.positions.length + 1}`, aims: { ...(p ?? doc.positions[0])?.aims } }; change((d) => ({ ...d, positions: [...d.positions, n] })); setPosition(n.id); };
-  const drop = () => { const uses = (b) => b?.position === position; change((d) => ({ ...d, positions: d.positions.filter((x) => x.id !== position), shows: d.shows.map((s) => ({ ...s, blocks: s.blocks.filter((b) => !(uses(b) && b.move !== 'move')).map((b) => (uses(b) ? { ...b, position: undefined } : b)), ...(s.parts ? { parts: s.parts.map((x) => ({ ...x, own: Object.fromEntries(Object.entries(x.own ?? {}).map(([k, b]) => [k, uses(b) ? { ...b, position: undefined } : b])) })) } : {}) })) })); setPosition(null); };
+  const drop = () => { const uses = (b) => b?.position === position, n = doc.shows.reduce((n, s) => n + s.blocks.filter(uses).length, 0); change((d) => ({ ...d, positions: d.positions.filter((x) => x.id !== position), shows: d.shows.map((s) => ({ ...s, blocks: s.blocks.filter((b) => !(uses(b) && b.move !== 'move')).map((b) => (uses(b) ? { ...b, position: undefined } : b)), ...(s.parts ? { parts: s.parts.map((x) => ({ ...x, own: Object.fromEntries(Object.entries(x.own ?? {}).map(([k, b]) => [k, uses(b) ? { ...b, position: undefined } : b])) })) } : {}) })) })); setPosition(null); say(`“${p.name}” removed${n ? `, also from ${count(n, 'block')} in your shows` : ''}. Undo brings it back`); };
   return <details open={!!p || undefined}><summary>Positions</summary><div className="chips" role="group" aria-label="Position">{doc.positions.map((x) => <button key={x.id} aria-pressed={x.id === position} onClick={() => setPosition(x.id === position ? null : x.id)}>{x.name}</button>)}<button onClick={add}><Icon n="plus" size={16} />New</button></div>
     {p && <><TextField label="Name" value={p.name} onChange={(name) => update((x) => ({ ...x, name }), 'name')} />{list.map((m) => { const [a, b] = p.aims[m.row] ?? [HALF, HALF]; return <AimPad key={m.row} name={m.name} value={[a / 0xffffffff, b / 0xffffffff]} onChange={(x, y) => update((o) => ({ ...o, aims: { ...o.aims, [m.row]: [Math.round(x * 0xffffffff), Math.round(y * 0xffffffff)] } }), m.row)} />; })}
       <div className="buttons">{list.length > 1 && <button onClick={() => update((x) => ({ ...x, aims: { ...x.aims, ...Object.fromEntries(list.map((m) => [m.row, x.aims[list[0].row] ?? [HALF, HALF]])) } }), 'all')}>All like the first</button>}{p.own && <button className="bad" onClick={drop}>Remove</button>}</div></>}</details>;

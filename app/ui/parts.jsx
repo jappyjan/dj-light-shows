@@ -13,18 +13,21 @@ const PATHS = {
   play: 'M7 4.5v15l12.5-7.5z', pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z', plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', check: 'M9.6 17.4 4.4 12.2l1.7-1.7 3.5 3.5 8.3-8.3 1.7 1.7z', back: 'M14.8 5.2 8 12l6.8 6.8 1.6-1.6L11.2 12l5.2-5.2z', next: 'M9.2 5.2 7.6 6.8l5.2 5.2-5.2 5.2 1.6 1.6L16 12z',
   close: 'm6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z', undo: 'M9 5 4 10l5 5v-3.6h4.5a3.3 3.3 0 0 1 0 6.6H9v2h4.5a5.3 5.3 0 0 0 0-10.6H9z', redo: 'm15 5 5 5-5 5v-3.6h-4.5a3.3 3.3 0 0 0 0 6.6H15v2h-4.5a5.3 5.3 0 0 1 0-10.6H15z',
   missing: 'M11 5h2v9h-2zM11 16.5h2V19h-2z', none: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z', music: 'M9 5l10-2v12.5a2.8 2.8 0 1 1-2-2.6V7l-6 1.2V17.5a2.8 2.8 0 1 1-2-2.6z', more: 'M5 10.5h3v3H5zM10.5 10.5h3v3h-3zM16 10.5h3v3h-3z', folder: 'M3 6h7l2 2h9v11H3z', find: 'M10.5 4a6.5 6.5 0 0 1 5.2 10.4l4.3 4.2-1.4 1.4-4.3-4.2A6.5 6.5 0 1 1 10.5 4zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z',
-  full: 'M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z', bolt: 'M13 2 5 13.5h5L9 22l9-12.5h-5.5z',
+  full: 'M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z',
 };
 export const Icon = ({ n, size = 20 }) => <svg className="ico" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={PATHS[n]} /></svg>;
 
 /** A number that can be typed freely. It counts when it makes sense, and jumps back when it does not. */
 export function NumberField({ label, value, min, max, step = 1, onChange, suffix, className, hidden = false }) {
-  const [text, setText] = useState(null), shown = text ?? String(value);
+  const [text, setText] = useState(null), [back, setBack] = useState(false), shown = text ?? String(value);
   const fits = (t) => { const n = Number(t.replace(',', '.')); return t.trim() && Number.isFinite(n) && n >= min && n <= max && (step < 1 || Number.isInteger(n)) ? n : null; }, take = (t) => { const n = fits(t); if (n !== null) onChange(n); };
+  const wrong = text !== null && fits(text) === null;
+  useEffect(() => { if (!back) return; const id = setTimeout(() => setBack(false), 4000); return () => clearTimeout(id); }, [back]);
   return (
     <label className={`field ${className ?? ''}`}>{!hidden && <span>{label}</span>}
-      <span className="with-suffix"><input inputMode="decimal" aria-label={hidden ? label : undefined} aria-invalid={(text !== null && fits(text) === null) || undefined} value={shown} onChange={(e) => { setText(e.target.value); take(e.target.value); }} onBlur={() => setText(null)}
+      <span className="with-suffix"><input inputMode="decimal" aria-label={hidden ? label : undefined} aria-invalid={wrong || undefined} value={shown} onChange={(e) => { setText(e.target.value); setBack(false); take(e.target.value); }} onBlur={() => { setBack(wrong); setText(null); }}
         onKeyDown={(e) => { const size = step < 1 ? Math.max(step, 0.1) : 1, d = { ArrowUp: size, ArrowDown: -size }[e.key]; if (d) { e.preventDefault(); setText(null); onChange(clamp(Math.round((value + d) * 1000) / 1000, min, max)); } }} />{suffix && <i>{suffix}</i>}</span>
+      {(wrong || back) && <small className="wrong" role="status">Use {min} to {max}</small>}
     </label>
   );
 }

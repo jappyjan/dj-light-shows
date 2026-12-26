@@ -2,13 +2,12 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { COLOURS, lightKeys, SHAPES } from '../core/timeline.js';
 import { levelAt } from '../core/original.js';
-import { WAYS } from '../core/dmx.js';
+import { LAMP_COLOURS, WAYS } from '../core/dmx.js';
 import { EFFECTS, LOOKS } from '../core/looks.js';
 import { calm, Slider } from './parts.jsx';
 
 export const PALETTE = ['red', 'amber', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink', 'white'];
-const LAMPS = { uv: '#7b2dff', 'white lamp': '#fff4e5', 'amber lamp': '#ff8c1a' };
-export const css = (name) => (LAMPS[name] ?? (name in COLOURS ? `#${COLOURS[name].toString(16).padStart(6, '0')}` : name));
+export const css = (name) => (name in LAMP_COLOURS ? `rgb(${LAMP_COLOURS[name].join(' ')})` : (name in COLOURS ? `#${COLOURS[name].toString(16).padStart(6, '0')}` : name));
 const saying = (c) => ({ uv: 'UV', 'white lamp': 'White lamp', 'amber lamp': 'Amber lamp' }[c] ?? c[0].toUpperCase() + c.slice(1));
 
 /** Four lamps that show what a look does. */
@@ -19,13 +18,13 @@ export function LookPreview({ look, n = 4 }) {
   }, [look, n]);
   useEffect(() => {
     let id;
-    const go = () => { const t = calm.matches ? 2600 : performance.now() % 16000; [...box.current.children].forEach((el, i) => { const p = plans[i], c = p.colours.find((x) => x.start <= t && t < x.end), l = levelAt(p.keys, t) / 0xffffffa0; el.style.setProperty('--c', c ? (c.fromExtra ? '#7b2dff' : `#${(c.from & 0xffffff).toString(16).padStart(6, '0')}`) : '#fff'); el.style.setProperty('--l', Math.min(1, l).toFixed(2)); }); id = requestAnimationFrame(go); };
+    const go = () => { const t = calm.matches ? 2600 : performance.now() % 16000; [...box.current.children].forEach((el, i) => { const p = plans[i], c = p.colours.find((x) => x.start <= t && t < x.end), l = levelAt(p.keys, t) / 0xffffffa0; el.style.setProperty('--c', c ? (c.fromExtra ? css('uv') : `#${(c.from & 0xffffff).toString(16).padStart(6, '0')}`) : '#fff'); el.style.setProperty('--l', Math.min(1, l).toFixed(2)); }); id = requestAnimationFrame(go); };
     go();
     return () => cancelAnimationFrame(id);
   }, [plans]);
   return <span className="lamps" ref={box} aria-hidden="true">{plans.map((_, i) => <i key={i} />)}</span>;
 }
-export const Looks = ({ value, onChange, small }) => <div className={`looks${small ? ' small' : ''}`} role="group" aria-label="Look">{Object.entries(LOOKS).map(([id, l]) => <button key={id} aria-pressed={value === id} onClick={() => onChange(id)}><LookPreview look={id} /><b>{l.name}</b></button>)}</div>;
+export const Looks = ({ value, onChange }) => <div className="looks" role="group" aria-label="Look">{Object.entries(LOOKS).map(([id, l]) => <button key={id} aria-pressed={value === id} onClick={() => onChange(id)}><LookPreview look={id} /><b>{l.name}</b></button>)}</div>;
 
 const CURVES = { flash: 'M2 3 13 18H2zM14 3l11 15H14zM26 3l12 15H26z', on: 'M2 3h36v15H2z', strobe: 'M2 3h3v15H2zM9 3h3v15H9zM16 3h3v15h-3zM23 3h3v15h-3zM30 3h3v15h-3z', fadein: 'M2 18 38 3v15z', fadeout: 'M2 3 38 18H2z', off: 'M2 16h36v2H2z', move: 'M20 10C26 1 36 3 36 10S26 19 20 10 4 1 4 10s10 9 16 0', blink: 'M2 3h8v15H2zM18 3h8v15h-8zM34 3h4v15h-4z', swell: 'M2 18Q11-12 20 18T38 18z', original: 'M4 8h3v6H4zM10 4h3v13h-3zM16 7h3v8h-3zM22 3h3v15h-3zM28 6h3v9h-3zM34 9h3v4h-3z' };
 export const EffectIcon = ({ fx }) => <svg viewBox="0 0 40 20" width="40" height="20" aria-hidden="true"><path d={CURVES[fx]} fill={fx === 'move' ? 'none' : 'currentColor'} stroke={fx === 'move' ? 'currentColor' : undefined} strokeWidth="2" /></svg>;
@@ -33,10 +32,10 @@ export const EffectIcon = ({ fx }) => <svg viewBox="0 0 40 20" width="40" height
 export const Effects = ({ list, value, onChange, all = false, extra = null }) => <div className="fx" role="group" aria-label="Effect">{extra}{Object.entries(EFFECTS).filter(([id, e]) => (all || !e.more) && (id !== 'move' || list.includes('move'))).map(([id, e]) => <button key={id} disabled={!list.includes(id)} aria-pressed={value === id} onClick={() => onChange(id)}><EffectIcon fx={id} />{e.name}</button>)}</div>;
 
 /** Colours. With `many`, several can be chosen and take turns. An empty list is the colour of the look. */
-export function Colours({ value, onChange, lamps = [], many = false, own = true }) {
+export function Colours({ value, onChange, lamps = [], many = false }) {
   const list = value ?? [];
   const press = (c) => { if (!many) return onChange([c]); onChange(list.includes(c) ? list.filter((x) => x !== c) : [...list, c]); };
-  return <div className="dots" role="group" aria-label="Colour">{own && <button className="own" aria-label="Colour of the look" title="Colour of the look" aria-pressed={!list.length} onClick={() => onChange([])} />}{[...PALETTE, ...lamps].map((c) => { const n = list.indexOf(c); return <button key={c} aria-label={saying(c)} title={saying(c)} aria-pressed={n >= 0} style={{ background: css(c) }} onClick={() => press(c)}>{many && list.length > 1 && n >= 0 ? n + 1 : ''}</button>; })}</div>;
+  return <div className="dots" role="group" aria-label="Colour"><button className="own" aria-label="Colour of the look" title="Colour of the look" aria-pressed={!list.length} onClick={() => onChange([])} />{[...PALETTE, ...lamps].map((c) => { const n = list.indexOf(c); return <button key={c} aria-label={saying(c)} title={saying(c)} aria-pressed={n >= 0} style={{ background: css(c) }} onClick={() => press(c)}>{many && list.length > 1 && n >= 0 ? n + 1 : ''}</button>; })}</div>;
 }
 
 /** The way a moving light goes, as a small drawing. */

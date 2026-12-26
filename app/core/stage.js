@@ -2,7 +2,7 @@
 // floor, `z` goes from the front (0) to the back. The front view shows x and y, the top view x and z, both of the same things.
 //
 // A stage is { id, name, items, places }. An item is { id, kind, x, y, z, w, h, d, turn, lean, label }: `turn` as seen from above and `lean` as
-// seen from the front, in degrees. `places` has every light: { x, y, z, turn, hang, swapPan, swapTilt, on: { item, s } }. A light that is `on`
+// seen from the front, in degrees. `places` has every light: { x, y, z, turn, lean, hang, swapPan, swapTilt, on: { item, s } }. A light that is `on`
 // something is `s` of the way along it, from 0 to 1, and moves with it. The window uses this file.
 import { abilities } from './timeline.js';
 
@@ -20,7 +20,6 @@ export const KINDS = {
   crowd: { name: 'Crowd', w: 5.5, h: 0.8, d: 3, z: -2.5 },
   box: { name: 'Box', w: 1, h: 1, d: 1, z: 2, label: 'Box' },
 };
-export const ROOM = { w: 12, h: 5, d: 8 };
 const MIN = { truss: { w: 0.5 }, tower: { h: 0.5 }, stand: { h: 0.5 }, tbar: { h: 0.5, w: 0.4 } };
 
 export const newItem = (kind, id, at = {}) => { const { name, carries, ...k } = KINDS[kind]; return { id, kind, x: 0, y: 0, turn: 0, lean: 0, ...k, ...at }; };

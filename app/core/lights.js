@@ -5,6 +5,11 @@ export const DOES = {
   brightness: 1, red: 14, green: 15, blue: 16, white: 87, amber: 105, uv: 106, strobe: 41, pan: 3, tilt: 4, wheel: 2, gobo: 8, smoke: 60,
   relay: null, hazer: null, laser: null, other: null,
 };
+/** The same for a person. */
+export const WORDS = {
+  brightness: 'Brightness', red: 'Red', green: 'Green', blue: 'Blue', white: 'White', amber: 'Amber', uv: 'UV', strobe: 'Strobe', pan: 'Left and right', tilt: 'Up and down', wheel: 'Colour wheel', gobo: 'Pattern',
+  relay: 'Switch', hazer: 'Haze', smoke: 'Smoke', laser: 'Laser', other: 'Something else',
+};
 
 export const LIMITS = { channels: 512, general: 4 };
 
@@ -20,7 +25,7 @@ export function problems(lights) {
       const seen = new Set();
       for (const c of p.channels) {
         if (!(c.does in DOES)) say(`channel ${l.address + c.at + 1} does something this app does not know`);
-        if (DOES[c.does] && seen.has(c.does)) say(`"${c.does}" is there twice. A light can have it only once`);
+        if (DOES[c.does] && seen.has(c.does)) say(`“${WORDS[c.does]}” is there twice. A light can have it only once`);
         seen.add(c.does);
       }
       if (p.channels.filter((c) => !DOES[c.does]).length > LIMITS.general) say(`more than ${LIMITS.general} channels for relays, hazers, lasers or other things do not fit in one light. Say what the others do, or split it into two`);
