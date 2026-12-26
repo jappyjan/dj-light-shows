@@ -10,6 +10,14 @@ import { beatClock, checkBlocks, commonTracks, INTENSITY, lightKeys, shapeOf, tr
 /** How a file with movements ends: with the name of the light setup. */
 export const endingFor = (name) => { const text = Buffer.from(name), head = Buffer.alloc(8, 0xff); head.writeUInt32LE(text.length, 4); return [...head, ...text]; };
 
+/** An empty show for a light setup. Reading the setup for it is slow, and mostly it is the same one again. */
+let last = null;
+function blankFor(setup) {
+  const file = writeSetup(setup);
+  if (!last?.file.equals(file)) last = { file, show: blankShow(readVenues(file)) };
+  return last.show;
+}
+
 /** `song` is { first, bpm, ms } or { tempo, ms }. Gives the file and the setup it belongs to, which has more in it when channels are switched. */
 export function buildShow({ setup, lights, blocks, song, projectId }) {
   const own = tracksOf(lights), tracks = [...commonTracks(own, { cues: true }), ...own], tempo = song.tempo ?? [{ t: Math.round(song.first), bpm: song.bpm }], clock = beatClock(tempo), end = Math.round(song.ms);
@@ -18,7 +26,7 @@ export function buildShow({ setup, lights, blocks, song, projectId }) {
   const values = valueCues(setup, valueStates(blocks, tracks, clock, end), projectId);
   setup = values.setup;
 
-  const base = blankShow(readVenues(writeSetup(setup))), main = mainVenue(setup).guid, whole = () => [{ start: 0, end }], dark = () => [{ t: 0, level: 0 }, { t: end, level: 0 }];
+  const base = blankFor(setup), main = mainVenue(setup).guid, whole = () => [{ start: 0, end }], dark = () => [{ t: 0, level: 0 }, { t: end, level: 0 }];
   const level = (r, keys) => r.lanes.map((l) => ({ ...l, keys: l.attr === INTENSITY ? keys : [] })), of = (id) => blocks.filter((b) => b.track === id && clock(b.from) < end).sort((a, b) => a.from - b.from);
   const place = (list, id) => { const x = list.find((p) => p.guid === id); if (!x) throw new Error('The show uses a position or switch that is not there any more'); return x.index; };
   const aimed = (id) => { const list = of(`${id}/pos`); return list.length ? { at: list.map((b) => ({ t: clock(b.from), index: place(base.main.positions.presets, b.position) })), spans: list.map((b) => ({ start: clock(b.from), end: Math.min(clock(b.to), end) })) } : { at: [], spans: [] }; };
@@ -41,7 +49,7 @@ export function buildShow({ setup, lights, blocks, song, projectId }) {
 
 /** A pattern for songs that have no show. Ours keep every light dark. */
 export function darkLoop(setup, bars = 16) {
-  const base = blankShow(readVenues(writeSetup(setup))), end = Math.round(bars * 4 * 600), dark = () => [{ t: 0, level: 0 }, { t: end, level: 0 }];
+  const base = blankFor(setup), end = Math.round(bars * 4 * 600), dark = () => [{ t: 0, level: 0 }, { t: end, level: 0 }];
   const level = (r) => r.lanes.map((l) => ({ ...l, keys: l.attr === INTENSITY ? dark() : [] }));
   return Buffer.from(writeScript({
     ...base, tempo: [{ t: 0, bpm: 100 }], afterCues: [bars, 0, 0, 0, 1, 0, 0, 0, 0, 1],

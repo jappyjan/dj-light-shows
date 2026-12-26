@@ -1,6 +1,5 @@
 // A project of the app, and how it becomes the files for a stick. A new project and an opened one are the same thing here: a list of
 // lights, songs and shows. The only difference is `base`: the folder of the opened project, or null.
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -8,19 +7,20 @@ import { findProjects } from '../../poc/src/project.js';
 import { addToSongList, giveSongId, readSongList, writeSongList } from '../../poc/src/song-list.js';
 import { readScript, writeScript } from '../../poc/src/script.js';
 import { readVenues } from '../../poc/vendor/ss-designer/venue.ts';
-import { compile, isEmpty } from './looks.js';
-import { applyBlocks, partsOf, putCues, timing } from './original.js';
+import { compile, isEmpty, lastBeat } from './looks.js';
+import { applyBlocks, editable, partsOf, putCues, timing, usable } from './original.js';
 import { LOOP_COUNT, newLoops } from './loops.js';
-import { fileName, forStick } from './mp3.js';
+import { fileName, forStick, tagsIn } from './mp3.js';
 import { DOES, problems } from './lights.js';
+import { hashOf } from './saving.js';
 import { applyLights, applyPositions, describe, describePositions, emptySetup, guidFrom, mainVenue, typeOf, valueCues } from './setup.js';
 import { readSetup, writeSetup } from './setup-format.js';
 import { buildShow, darkLoop, endingFor } from './show.js';
-import { commonTracks, tracksOf, valueStates } from './timeline.js';
+import { tracksOf, valueStates } from './timeline.js';
 
-const SETUP = 'SoundSwitchVenues.bin', SONGS = 'SoundSwitchTrackMap.bin';
+export const SETUP = 'SoundSwitchVenues.bin', SONGS = 'SoundSwitchTrackMap.bin';
 
-export const newProject = (name, seed = `${Date.now()} ${Math.random()}`) => withPositions({ version: 2, id: guidFrom('project', name, seed), name, base: null, lights: [], nextId: 3, songs: [], shows: [], stages: [], removed: [] });
+export const newProject = (name, seed = `${Date.now()} ${Math.random()}`) => withPositions({ version: 2, id: guidFrom('project', name, seed), name, base: null, lights: [], nextId: 3, songs: [], shows: [], stages: [], removed: [], back: [] });
 /** Projects saved by the first version of the app have no positions yet. */
 export const withPositions = (doc, base = null) => (doc.positions ? doc : { ...doc, positions: describePositions(base?.setup ?? emptySetup(doc.id, doc.name)) });
 
@@ -41,17 +41,16 @@ export function openBase(folder, before = null) {
 
 export function openedProject(base) {
   const v = mainVenue(base.setup);
-  return { version: 2, id: guidFrom('opened', v.guid), name: base.name, base: base.dir, lights: describe(base.setup), nextId: v.nextRow, songs: [], shows: [], stages: [], removed: [], positions: describePositions(base.setup) };
+  return { version: 2, id: guidFrom('opened', v.guid), name: base.name, base: base.dir, lights: describe(base.setup), nextId: v.nextRow, songs: [], shows: [], stages: [], removed: [], back: [], positions: describePositions(base.setup) };
 }
 
-const hashOf = (data) => createHash('sha256').update(data).digest('hex');
 const showFile = (base, guid) => fs.readFileSync(path.join(base.dir, `{${guid}}.ssfile`));
-/** The rows of the timeline for an opened show: everything that has a row in it. */
-const editable = (lights, show, venue) => { const rows = new Set(show.venues.find((v) => v.guid === venue)?.rows.map((r) => r.id)), own = tracksOf(lights).filter((t) => rows.has(t.row)); return [...commonTracks(own, { main: true, cues: true }), ...own]; };
-
-/** A show that SoundSwitch made, ready for the timeline. `data` is its file, which has to be kept: the edited show refers to it. */
-export function openShow(doc, base, guid) {
-  const song = base.songs.find((s) => s.guid === guid), data = showFile(base, guid), show = readScript(data), venue = mainVenue(base.setup).guid;
+/**
+ * A show that SoundSwitch made, ready for the timeline. `data` is its file, which has to be kept: the edited show refers to it. With `original` it is
+ * made from that instead of the file in the project.
+ */
+export function openShow(doc, base, guid, original = null) {
+  const song = base.songs.find((s) => s.guid === guid), data = original ?? showFile(base, guid), show = readScript(data), venue = mainVenue(base.setup).guid;
   timing(show);
   const tracks = editable(doc.lights, show, venue);
   return { data, show: { id: `original ${guid}`, name: song?.title ?? 'Song without a name', song: guid, from: { guid, hash: hashOf(data), venue, tracks: tracks.map((t) => t.id) }, blocks: partsOf(show, venue, tracks) } };
@@ -60,9 +59,9 @@ export function openShow(doc, base, guid) {
 export const originalOf = (data) => ({ show: readScript(data) });
 
 /** The rows a show can use, and its blocks the way they are written. */
-const rowsFor = (doc) => tracksOf(doc.lights), centreOf = (doc) => doc.positions[0]?.id ?? null, lastBeat = (song) => Math.max(0, (song.ms - song.first) * song.bpm / 60000);
+const rowsFor = (doc) => tracksOf(doc.lights), centreOf = (doc) => doc.positions[0]?.id ?? null;
 export const blocksOf = (doc, show, song) => compile(show, rowsFor(doc), lastBeat(song), centreOf(doc));
-const recordedBlocks = (doc, show, data) => compile(show, rowsFor(doc).filter((t) => show.from.tracks.includes(t.id) || ['relay', 'value'].includes(t.kind)), timing(data).last, centreOf(doc));
+const recordedBlocks = (doc, show, data) => compile(show, usable(rowsFor(doc), show.from), timing(data).last, centreOf(doc));
 
 /** An opened show with the blocks as they are now. Gives the show, or the same object when nothing changed, and the setup it belongs to. */
 function editShow(show, blocks, from, { setup, lights, id }) {
@@ -116,19 +115,21 @@ function sameShow(now, next) {
   } catch { return false; }
 }
 
-const inside = (folder, file) => { const r = path.relative(folder, file); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : null; };
-const slashes = (n) => n.split(path.sep).join('/');
+/** The path of a file inside a folder, or null when it is not in it. */
+export const inside = (folder, file) => { const r = path.relative(folder, file); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : null; };
+export const slashes = (n) => n.split(path.sep).join('/');
 
 /**
  * Everything that has to be written, as { path: data }. For an opened project these are only the files that differ from it. `report` says in
  * plain words what happens. With `location`, the folder the project lives in, songs that are in it stay where they are and only get their ID,
- * others go to the top of it. `mp3s` says which song is in which file, `gone` which files belong to shows that were removed.
+ * others go to the top of it. `mp3s` says which song is in which file, `gone` which files belong to shows that were removed, `lost` which songs
+ * have no file any more. `doc.back` are SoundSwitch shows that lost their changes again: their first version is written.
  */
 export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, originalFile = (from) => showFile(base, from.guid), { location = null } = {}) {
   if (!doc.lights.length && !location) throw new Error('Add at least one light first');
   const wrong = problems(doc.lights);
   if (!base && wrong.length) throw new Error(wrong.map((w) => w.text).join('\n'));
-  const files = {}, report = [], mp3s = {}, start = base ? base.setup : emptySetup(doc.id, doc.name);
+  const files = {}, report = [], mp3s = {}, lost = [], names = new Set(), start = base ? base.setup : emptySetup(doc.id, doc.name);
   doc = withPositions(doc, base);
   const lit = applyLights(start, doc.lights, doc.id), aimed = applyPositions(lit, doc.positions, doc.lights);
   let setup = aimed, list = base?.songFile;
@@ -137,30 +138,38 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
   // First what every show needs from the setup, so that all of them are made for the same one.
   const songOf = (show) => { const s = doc.songs.find((x) => x.guid === show.song); if (!s) throw new Error(`The song of "${show.name}" is missing`); if (!(s.bpm > 0) || !(s.ms > 0)) throw new Error(`The tempo of "${s.title}" is not known yet. Open it once`); return s; };
   const make = (show) => named(show, () => { const song = songOf(show); return buildShow({ setup, lights: doc.lights, blocks: blocksOf(doc, show, song), song, projectId: doc.id }); });
-  for (const show of shows) setup = make(show).setup;
+  const made = new Map();
+  for (const show of shows) { const m = make(show); setup = m.setup; made.set(show, m); }
   const originals = doc.shows.filter((x) => x.from && x.song).map((s) => { const data = originalFile(s.from), show = readScript(data); return { s, data, show, blocks: named(s, () => recordedBlocks(doc, s, show)) }; });
   for (const { s, show, blocks } of originals) setup = named(s, () => editShow(show, blocks, s.from, { setup, lights: doc.lights, id: doc.id })).setup;
 
-  const taken = (file) => files[file] || (location && fs.existsSync(path.join(location, file)));
+  // Most disks take "A.mp3" and "a.mp3" for the same file.
+  const alike = (file) => file.normalize('NFC').toLowerCase(), taken = (file) => names.has(alike(file)) || (location && fs.existsSync(path.join(location, file)));
   /** Where a song goes, and its file with the ID in it. */
   const place = (song) => {
-    const at = location && inside(location, song.mp3), data = fs.readFileSync(song.mp3), show = shows.some((s) => s.song === song.guid) || doc.shows.some((s) => s.from && s.song === song.guid);
-    if (!show) { if (at) return at; }
-    const made = show ? named({ name: song.title }, () => forStick(data, { title: song.title, artist: song.artist }, song.listed || song.entry ? song.guid : undefined)) : { guid: song.guid, data };
-    if (made.guid !== song.guid) throw new Error(`The file of "${song.title}" is not the one that was added. Choose it again`);
-    if (at) { if (!made.data.equals(data)) files[at] = made.data; return at; }
-    const names = [fileName(song.title), fileName(`${song.title} - ${song.artist}`), ...(location ? Array.from({ length: 98 }, (_, i) => fileName(`${song.title} (${i + 2})`)) : [])];
+    const at = location && inside(location, song.mp3), show = shows.some((s) => s.song === song.guid) || doc.shows.some((s) => s.from && s.song === song.guid), other = () => new Error(`The file of "${song.title}" is not the one that was added. Choose it again`);
+    if (!fs.existsSync(song.mp3)) throw new Error(`The file of "${song.title}" is gone. Open the song, then choose the file again in Details`);
+    // A song that is in its place and has its ID is not read as a whole. There can be hundreds of them.
+    if (at) { if (!show) return at; const { id } = tagsIn(song.mp3); if (id === song.guid) return at; if (id) throw other(); }
+    const data = fs.readFileSync(song.mp3);
+    const tagged = show ? named({ name: song.title }, () => forStick(data, { title: song.title, artist: song.artist }, song.listed || song.entry ? song.guid : undefined)) : { guid: song.guid, data };
+    if (tagged.guid !== song.guid) throw other();
+    if (at) { if (!tagged.data.equals(data)) files[at] = tagged.data; return at; }
+    const list = [fileName(song.title), fileName(`${song.title} - ${song.artist}`), ...(location ? Array.from({ length: 98 }, (_, i) => fileName(`${song.title} (${i + 2})`)) : [])];
     // The same song may be there already, from an earlier save that was undone here.
-    const file = names.find((n) => !files[n] && location && fs.existsSync(path.join(location, n)) && fs.readFileSync(path.join(location, n)).equals(made.data)) ?? names.find((n) => !taken(n));
+    const file = list.find((n) => !names.has(alike(n)) && location && fs.existsSync(path.join(location, n)) && fs.readFileSync(path.join(location, n)).equals(tagged.data)) ?? list.find((n) => !taken(n));
     if (!file) throw new Error(`Two songs are called "${song.title}". Give one of them another title`);
-    if (!location || !fs.existsSync(path.join(location, file))) files[file] = made.data;
+    if (!location || !fs.existsSync(path.join(location, file))) files[file] = tagged.data;
+    names.add(alike(file));
     return file;
   };
 
   for (const show of shows) {
     const song = songOf(show), known = base?.songs.find((s) => s.guid === song.guid);
-    inProject[`{${song.guid}}.ssfile`] = make(show).file;
-    if (song.mp3) {
+    inProject[`{${song.guid}}.ssfile`] = (made.get(show).setup === setup ? made.get(show) : make(show)).file;
+    // A show of a song that is in the list plays without this file too: the song can have another place now.
+    if (known && song.mp3 && !fs.existsSync(song.mp3)) lost.push(song.title);
+    else if (song.mp3) {
       const file = place(song);
       mp3s[song.guid] = file;
       if (!known && song.entry && list) list = giveSongId(list, song.entry, song.guid);
@@ -170,7 +179,8 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
     if (known && !song.mp3 && !location) report.push(`"${song.title}" itself is not in the export: it has to be on the stick already, with its SoundSwitch ID`);
   }
   // Songs that were only added so far come along too. They have no show, so they get no ID yet.
-  if (location) for (const song of doc.songs) if (song.mp3 && !mp3s[song.guid] && fs.existsSync(song.mp3)) mp3s[song.guid] = place(song);
+  if (location) for (const song of doc.songs) if (song.mp3 && !mp3s[song.guid] && !lost.includes(song.title)) { if (fs.existsSync(song.mp3)) mp3s[song.guid] = place(song); else lost.push(song.title); }
+  for (const from of base ? doc.back ?? [] : []) if (!doc.shows.some((s) => s.song === from.guid)) { const data = originalFile(from); if (hashOf(data) !== from.hash) throw new Error('The SoundSwitch original of a show is damaged. Restore a backup'); inProject[`{${from.guid}}.ssfile`] = data; }
 
   for (const { s, data, show, blocks } of originals) named(s, () => {
     const { show: changed } = editShow(show, blocks, s.from, { setup, lights: doc.lights, id: doc.id }), now = base.guids.has(s.from.guid) ? showFile(base, s.from.guid) : null;
@@ -185,7 +195,7 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
 
   if (setup !== start || !base) { inProject[SETUP] = writeSetup(setup); checkSetup(inProject[SETUP], doc.lights); }
   if (base) {
-    if (added.length || list !== base.songFile) inProject[SONGS] = added.reduce(addToSongList, list);
+    if (added.length || list !== base.songFile) inProject[SONGS] = added.length ? addToSongList(list, ...added) : list;
     if (lit !== start) report.push('The light setup is changed. A changed setup has not been tried on a Denon yet');
     if (aimed !== lit) report.push('Positions are changed or added. That has not been tried on a Denon yet');
     if (setup !== aimed) report.push('Switches for relays and other channels are added to the light setup. That has not been tried on a Denon yet');
@@ -203,7 +213,7 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
   const folder = base && location ? inside(location, base.dir) : path.join('SoundSwitch', `${base ? base.name : fileName(doc.name).slice(0, -4)}.ssproj`);
   for (const [n, d] of Object.entries(inProject)) files[path.join(folder, n)] = d;
   const used = new Set(doc.shows.filter((s) => s.song && !isEmpty(s)).map((s) => s.song)), gone = base ? (doc.removed ?? []).filter((g) => !used.has(g) && base.guids.has(g)).map((g) => path.join(folder, fs.readdirSync(base.dir).find((n) => n.toUpperCase() === `{${g}}.SSFILE`))) : [];
-  return { files, report, folder, mp3s, gone, setup };
+  return { files, report, folder, mp3s, gone, lost, setup };
 }
 function named(show, go) { try { return go(); } catch (e) { throw new Error(`${show.name}: ${e.message}`); } }
 
@@ -215,25 +225,30 @@ export function previewShow(doc, base, show, originalFile) {
   return buildShow({ setup, lights: doc.lights, blocks: blocksOf(doc, show, song), song, projectId: doc.id });
 }
 
+/** Writes a file and reads it back. */
+function put(file, data) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); if (!fs.readFileSync(file).equals(data)) throw new Error(`"${path.basename(file)}" was not copied correctly. Use another disk`); }
+/** A complete copy of a folder that can be written to, even when the first one cannot. `skip` leaves files out. Gives how many were copied. */
+export function copyFolder(from, to, skip = () => false) {
+  let n = 0;
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of fs.readdirSync(from, { recursive: true })) {
+    const a = path.join(from, name), b = path.join(to, name), s = fs.statSync(a);
+    if (s.isDirectory()) { fs.mkdirSync(b, { recursive: true }); continue; }
+    if (skip(name)) continue;
+    put(b, fs.readFileSync(a)); fs.utimesSync(b, s.atime, s.mtime); n++;
+  }
+  return n;
+}
+
 /** Writes the export into a folder that does not exist yet. An opened project is copied completely, then the changed files go over it. */
 export function exportTo(doc, out, originalFile, more = null) {
   if (fs.existsSync(out)) throw new Error(`${out} already exists. Choose another name`);
   const base = doc.base ? openBase(doc.base) : null;
   if (base) { if (out === base.dir || inside(base.dir, out)) throw new Error('The export cannot go into the opened project'); }
-  const { files, report, folder, gone, mp3s } = buildFiles(doc, base, originalFile), left = new Set(gone.map((n) => path.basename(n)));
+  const { files, report, folder, gone, mp3s, lost } = buildFiles(doc, base, originalFile), left = new Set(gone.map((n) => path.basename(n)));
   fs.mkdirSync(path.join(out, folder), { recursive: true });
-  let kept = 0;
-  if (base) for (const n of fs.readdirSync(base.dir, { recursive: true })) {
-    const from = path.join(base.dir, n), to = path.join(out, folder, n);
-    if (fs.statSync(from).isDirectory()) { fs.mkdirSync(to, { recursive: true }); continue; }
-    if (path.join(folder, n) in files || left.has(n)) continue;
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    const data = fs.readFileSync(from);
-    fs.writeFileSync(to, data); fs.utimesSync(to, fs.statSync(from).atime, fs.statSync(from).mtime);
-    if (!fs.readFileSync(to).equals(data)) throw new Error(`${n} was not copied correctly`);
-    kept++;
-  }
+  const kept = base ? copyFolder(base.dir, path.join(out, folder), (n) => path.join(folder, n) in files || left.has(n)) : 0;
   Object.assign(files, more?.(folder, files, mp3s));
-  for (const [n, d] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(out, n)), { recursive: true }); fs.writeFileSync(path.join(out, n), d); if (!fs.readFileSync(path.join(out, n)).equals(d)) throw new Error(`${n} was not written correctly`); }
-  return { out, report, kept, written: Object.keys(files) };
+  for (const [n, d] of Object.entries(files)) put(path.join(out, n), d);
+  return { out, report, kept, lost, written: Object.keys(files) };
 }

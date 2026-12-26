@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { giveSongId, readSongList, writeSongList } from '../../poc/src/song-list.js';
 import { forStick, readTags } from '../core/mp3.js';
 import { exportTo, newProject, openBase, openShow } from '../core/project.js';
-import { lookAt, newPlace, openPlace, ownForCopy, savePlace } from '../core/location.js';
+import { findAgain, lookAt, newPlace, openPlace, ownForCopy, savePlace } from '../core/location.js';
+import { canUndo, follow } from '../core/changes.js';
 import { backups, repairAll, splitTag } from '../core/saving.js';
 import { defaultStage } from '../core/stage.js';
 import { demoLights, demoProject, light } from './demo.js';
@@ -182,7 +183,7 @@ test('a folder that a pulled stick leaves behind is not taken for the stick', ()
   assert.deepEqual(everything(s.stick), {}, 'nothing is written into what was left behind');
   assert.equal(repairAll(all, s.stick), null);
   fs.rmdirSync(s.stick); fs.renameSync(`${s.stick} is away`, s.stick);
-  assert.deepEqual(repairAll(all, s.stick), {});
+  assert.equal(repairAll(all, s.stick), 'back');
   assert.deepEqual(Object.fromEntries(Object.entries(everything(s.stick)).filter(([n]) => n !== 'Loose.mp3')), before);
 });
 
@@ -193,7 +194,7 @@ test('a cut off save is taken back before the next one, never after it', () => {
   away = true; assert.throws(() => s.save(named('First')), { code: 'missing' });
   away = false; assert.equal(repairAll(all, s.stick), null, 'nothing can be done while it is away');
   fs.renameSync(`${s.stick} is away`, s.stick);
-  assert.deepEqual(repairAll(all, s.stick), {});
+  assert.equal(repairAll(all, s.stick), 'back');
   s.save(named('Second'));
   const after = everything(s.stick);
   assert.equal(repairAll(all, s.stick), null); assert.deepEqual(everything(s.stick), after); assert.equal(s.open().doc.lights[0].name, 'Second');
@@ -304,6 +305,134 @@ test('a copy is complete and can be opened and changed', () => {
   assert.deepEqual(copy.notes, []);
   assert.deepEqual(copy.doc.stages, next.stages);
   assert.deepEqual(copy.doc.shows, next.shows);
+});
+
+// --- Saves that were cut off ------------------------------------------------------------------------------------------------------
+
+/** A setting whose save is cut off at the file `at`, so that nothing can be put right: the stick is pulled. Plug it in again with `back`. */
+function pulled(at, before = () => {}) {
+  let s, on = true;
+  s = setting({ io: { step: (name, file) => { if (on && name === 'place' && at.test(file)) { on = false; before(s, file); fs.renameSync(s.stick, `${s.stick} away`); throw stop('EIO'); } } } });
+  s.home = path.join(s.home, 'backups'); s.back = () => fs.renameSync(`${s.stick} away`, s.stick);
+  return s;
+}
+const named = (doc, name) => ({ ...doc, lights: doc.lights.map((l, i) => (i ? l : called(l, name))) });
+
+test('a second stick with the same name and project is left alone, and the right one is put right later', () => {
+  const s = pulled(/TrackMap/), file = mp3(path.join(s.stick, 'Loose.mp3'), 9), before = everything(s.stick), { doc } = s.open();
+  assert.throws(() => s.save(withShow(doc, { ...LOOSE, mp3: file })), { cut: true });
+  fs.cpSync(path.join(model, 'stick'), s.stick, { recursive: true });
+  const twin = everything(s.stick);
+  assert.equal(repairAll(s.home, s.stick), null); assert.deepEqual(everything(s.stick), twin);
+  // The first one can come back under another name too.
+  const moved = `${s.stick} 1`; fs.renameSync(`${s.stick} away`, moved);
+  assert.equal(repairAll(s.home, moved), 'back'); assert.deepEqual(everything(moved), before); assert.equal(repairAll(s.home, moved), null);
+});
+
+test('work that somebody did after a cut off save stays, and the backup from before is there', () => {
+  const s = pulled(/TrackMap/), file = mp3(path.join(s.stick, 'Loose.mp3'), 9), { doc } = s.open(), venues = path.join(s.project, 'SoundSwitchVenues.bin'), first = fs.readFileSync(venues);
+  assert.throws(() => s.save(withShow(named(doc, 'New name'), { ...LOOSE, mp3: file })));
+  s.back(); fs.writeFileSync(venues, 'made by SoundSwitch later');
+  assert.equal(repairAll(s.home, s.stick), 'left'); assert.equal(fs.readFileSync(venues, 'utf8'), 'made by SoundSwitch later');
+  assert.deepEqual(Object.keys(everything(s.stick)).filter((n) => n.includes('djlights-')), [], 'nothing is left over'); assert.equal(repairAll(s.home, s.stick), null);
+  const b = s.store(s.at.key); b.restore(b.list()[0].id); assert.ok(fs.readFileSync(venues).equals(first));
+});
+
+test('a song that was between two names when the stick was pulled gets its sound back', () => {
+  // Some sticks take the old file away first.
+  const s = pulled(/Loose\.mp3$/, (x, f) => fs.rmSync(path.join(x.stick, f))), file = mp3(path.join(s.stick, 'Loose.mp3'), 9), before = everything(s.stick), { doc } = s.open();
+  assert.throws(() => s.save(withShow(doc, { ...LOOSE, mp3: file }))); s.back(); assert.ok(!fs.existsSync(file));
+  assert.equal(repairAll(s.home, s.stick), 'back'); assert.deepEqual(everything(s.stick), before);
+});
+
+test('a locked stick and one from another Mac can still be opened after a cut off save', () => {
+  const s = pulled(/Venues/), { doc } = s.open();
+  assert.throws(() => s.save(named(doc, 'New name'))); s.back();
+  assert.equal(repairAll(path.join(s.dir, 'another mac'), s.stick), 'elsewhere');
+  fs.chmodSync(s.stick, 0o555); fs.chmodSync(s.project, 0o555);
+  try { assert.equal(repairAll(s.home, s.stick), 'locked'); assert.equal(s.open().doc.lights.length, doc.lights.length); } finally { fs.chmodSync(s.stick, 0o755); fs.chmodSync(s.project, 0o755); }
+  assert.equal(repairAll(s.home, s.stick), 'back');
+});
+
+test('what the app wrote itself is not a change by another program', () => {
+  // The app stopped after the save and before it could remember what the files are now.
+  const s = setting(), { doc, seen } = s.open(); s.save({ ...named(doc, 'One'), stages: [defaultStage(doc.lights)] });
+  s.at.seen = seen; s.save({ ...named(doc, 'Two'), stages: [defaultStage(doc.lights)] });
+  assert.equal(s.open().doc.lights[0].name, 'Two');
+});
+
+test('a project that changes while it is saved is not written over', () => {
+  let s; s = setting({ io: { step: (name, file) => { if (name === 'place' && /Venues/.test(file)) fs.writeFileSync(path.join(s.stick, file), 'theirs'); } } });
+  const { doc } = s.open(); assert.throws(() => s.save(named(doc, 'New name')), { code: 'outside' });
+  assert.equal(fs.readFileSync(path.join(s.project, 'SoundSwitchVenues.bin'), 'utf8'), 'theirs');
+});
+
+// --- Files and names ----------------------------------------------------------------------------------------------------------------
+
+test('a stick with prepared files cannot lead the app out of the location', () => {
+  const s = setting(), out = mp3(path.join(s.dir, 'private.mp3'), 5), { doc } = s.open(); s.save({ ...doc, stages: [defaultStage(doc.lights)] });
+  const file = path.join(path.dirname(s.project), 'Village Hall.djlights', 'project.json'), own = JSON.parse(fs.readFileSync(file)), other = '22222222-2222-4222-8222-222222222222', show = { id: 'x', name: 'x', blocks: [] };
+  own.doc.songs = [{ ...LOOSE, file: '../private.mp3' }, { ...LOOSE, guid: other, mp3: out }, { ...LOOSE, guid: '../../x', file: 'a.mp3' }, { ...LOOSE, guid: other.replaceAll('2', '3'), file: 'SoundSwitch/secret.txt' }];
+  own.doc.shows = [{ ...show, song: '../../../x' }, { ...show, song: LOOSE.guid, from: { guid: LOOSE.guid, hash: '../../x', venue: 'x', tracks: [] } }, { ...show, song: LOOSE.guid }];
+  fs.writeFileSync(file, JSON.stringify(own));
+  const r = s.open().doc; assert.deepEqual(r.songs.map((x) => [x.guid, x.mp3]), [[LOOSE.guid, undefined], [other, undefined], [other.replaceAll('2', '3'), undefined]]); assert.equal(r.shows.length, 1);
+  assert.throws(() => s.store('x').commit({ '../out.txt': Buffer.from('x') }), /outside the location/); assert.ok(!fs.existsSync(path.join(s.dir, 'out.txt')));
+});
+
+test('links where the app wants to write are not followed', () => {
+  const s = setting(), out = path.join(s.dir, 'private.txt'); fs.writeFileSync(out, 'mine');
+  for (const n of ['.djlights-saving', 'SoundSwitch/Village Hall.ssproj/SoundSwitchVenues.bin.djlights-new']) fs.symlinkSync(out, path.join(s.stick, n));
+  const { doc } = s.open(); s.save(named(doc, 'New name')); assert.equal(fs.readFileSync(out, 'utf8'), 'mine'); assert.equal(s.open().doc.lights[0].name, 'New name');
+});
+
+test('two projects never share a folder for the app’s own things', () => {
+  const s = setting(), { doc } = s.open(), up = path.dirname(s.project); s.save({ ...doc, stages: [{ ...defaultStage(doc.lights), name: 'First' }] });
+  fs.renameSync(s.project, path.join(up, 'Renamed.ssproj'));
+  assert.throws(() => newPlace(s.stick, 'Village Hall'), { code: 'exists' });
+  // Another project takes the old name in the Finder.
+  fs.cpSync(path.join(model, 'stick', 'SoundSwitch', 'Village Hall.ssproj'), s.project, { recursive: true });
+  const own = path.join(s.project, '.ssproj'); fs.writeFileSync(own, fs.readFileSync(own, 'utf8').replace(/[0-9A-F-]{36}/i, '44444444-4444-4444-8444-444444444444'));
+  const b = s.open(); assert.deepEqual(b.doc.stages, []); s.save({ ...b.doc, stages: [{ ...defaultStage(doc.lights), name: 'Second' }] });
+  assert.equal(s.open().doc.stages[0].name, 'Second'); assert.equal(s.open(path.join(up, 'Renamed.ssproj')).doc.stages[0].name, 'First');
+});
+
+test('a project with a new name is found again by its ID, but never one of two', () => {
+  const s = setting(), { base } = s.open(), to = path.join(path.dirname(s.project), 'Renamed.ssproj');
+  assert.equal(findAgain(s.project, s.stick, base.id), null);
+  fs.renameSync(s.project, to); assert.equal(findAgain(s.project, s.stick, base.id), to); assert.equal(findAgain(s.project, s.stick, 'another'), null);
+  fs.cpSync(to, path.join(path.dirname(to), 'Copy.ssproj'), { recursive: true }); assert.equal(findAgain(s.project, s.stick, base.id), null);
+});
+
+test('songs whose names differ only in big and small letters do not replace each other', () => {
+  const s = setting(), there = mp3(path.join(s.stick, 'loose.mp3'), 40), a = mp3(path.join(s.dir, 'music', 'a.mp3'), 9), b = mp3(path.join(s.dir, 'music', 'b.mp3'), 10), other = { ...LOOSE, guid: forStick(noise(10), {}).guid, title: 'LOOSE' }, { doc } = s.open();
+  const r = s.save(withShow(withShow(doc, { ...LOOSE, mp3: a }), { ...other, mp3: b })), names = [there, r.mp3s[LOOSE.guid], r.mp3s[other.guid]].map((f) => f.toLowerCase());
+  assert.equal(new Set(names).size, 3); assert.equal(sound(there), noise(40).toString('base64')); assert.equal(sound(r.mp3s[LOOSE.guid]), noise(9).toString('base64')); assert.equal(sound(r.mp3s[other.guid]), noise(10).toString('base64'));
+});
+
+test('a song whose file went away does not keep the rest from being saved', () => {
+  const s = setting(), file = mp3(path.join(s.stick, 'Loose.mp3'), 9), { doc } = s.open(), next = withShow(doc, { ...LOOSE, mp3: file }); s.save(next); fs.rmSync(file);
+  assert.deepEqual(s.save(named(next, 'New name')).lost, ['Loose']); assert.equal(s.open().doc.lights[0].name, 'New name'); assert.equal(s.open().doc.shows.length, 1);
+});
+
+test('going back leaves out a song that was moved, and names it', () => {
+  const s = setting(), file = mp3(path.join(s.stick, 'Loose.mp3'), 9), { doc } = s.open(), r = s.save(withShow(doc, { ...LOOSE, mp3: file })); fs.renameSync(file, path.join(s.stick, 'Moved.mp3'));
+  assert.deepEqual(s.store(r.key).restore(r.backup).left, ['Loose.mp3']); assert.ok(!fs.existsSync(path.join(s.project, `{${LOOSE.guid}}.ssfile`)));
+});
+
+test('what undo gives up after a save is written like that: our show goes, SoundSwitch’s comes back', () => {
+  const s = setting(), { doc, base } = s.open(), three = base.songs.find((x) => x.title === 'Three').guid, { data, show } = openShow(doc, base, three), file = path.join(s.project, `{${three}}.ssfile`), was = fs.readFileSync(file); s.keep(data, show.from.hash);
+  const before = { ...doc, shows: [] }, edited = { ...withShow(doc, { ...LOOSE, mp3: mp3(path.join(s.stick, 'Loose.mp3'), 9) }) }, saved = { ...edited, shows: [...edited.shows, { ...show, blocks: [...show.blocks, { id: 'n', track: '5', from: 2, to: 4, move: 'on', colours: ['green'] }] }] };
+  s.save(saved); assert.ok(!fs.readFileSync(file).equals(was)); assert.equal(canUndo(saved, doc), true);
+  const { doc: undone } = follow(before, saved, saved);
+  assert.deepEqual(undone.removed, [LOOSE.guid]); assert.deepEqual(undone.back, [show.from]);
+  s.save(undone); assert.ok(fs.readFileSync(file).equals(was)); assert.ok(!fs.existsSync(path.join(s.project, `{${LOOSE.guid}}.ssfile`)));
+  assert.equal(canUndo(undone, saved), false, 'after that there is nothing to go back to');
+});
+
+test('a position that was removed or undone after a save does not keep the project from being saved', () => {
+  const s = setting(), { doc } = s.open(), mine = { id: '77777777-7777-4777-8777-777777777777', own: true, name: 'Mine', aims: {} };
+  s.save({ ...doc, positions: [...doc.positions, mine] }); s.save(doc); s.save({ ...doc, positions: doc.positions.slice(1) });
+  assert.deepEqual(s.open().doc.positions.map((p) => p.id), doc.positions.slice(1).map((p) => p.id));
 });
 
 const local = process.env.DJ_LOCAL, real = local && path.join(local, 'dad-stick-original');
