@@ -9,3 +9,6 @@ local/
 *.ssfile
 *.bin
 dist/
+
+# Pictures from trying the app
+.t3/tmp/
