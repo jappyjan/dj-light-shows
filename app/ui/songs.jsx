@@ -31,8 +31,10 @@ export function Songs({ doc, change, attempt, say, ask, quiet, place, about, ove
   useLayoutEffect(() => {
     if (!want.current || !page.total) return;
     box.current.scrollTop = want.current.top;
-    [...box.current.querySelectorAll('.open')].find((b) => b.dataset.key === want.current.key)?.focus({ preventScroll: true });
-    want.current = null;
+    const row = [...box.current.querySelectorAll('.open')].find((b) => b.dataset.key === want.current.key);
+    row?.focus({ preventScroll: true });
+    // The song can be in a piece of the list that is still on its way.
+    if (row || page.pieces.size > last - first) want.current = null;
   }, [page]);
   const again = useRef(read); again.current = read;
   useEffect(() => on('library', (s) => { setFound(s.scanning ? s.found : null); if (!s.scanning) again.current(false); }), []);

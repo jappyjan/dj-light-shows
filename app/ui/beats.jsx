@@ -15,7 +15,7 @@ const spot = (at) => { const beat = Math.round(at * 100) / 100; return `bar ${Ma
 /** The look of a block: its colours in turns, and stripes or slopes for what the light does. */
 function skin(b, track, ppb) {
   if (isMove(b)) return 'linear-gradient(#8f7bff, #8f7bff)';
-  const step = everyOf(b) * ppb, own = track.kind === 'uv' ? ['uv'] : b.colours?.length ? b.colours : track.kind === 'brightness' ? ['#ffe3b0'] : ['#c9c9d6'], list = own.map(css), images = [], move = b.move;
+  const step = everyOf(b) * ppb, own = track.kind === 'uv' ? ['uv'] : b.colours?.length ? b.colours : track.kind === 'brightness' ? ['#ffe3b0'] : ['#c9c9d6'], list = own.map(css), images = [], move = b.move, turn = move === 'blink' ? 2 * step : step;
   if (move === 'off') return 'repeating-linear-gradient(135deg, #17171c 0 6px, #2b2b33 6px 12px)';
   if (move === 'fadein') images.push(`linear-gradient(90deg, ${INK}, transparent)`);
   if (move === 'fadeout') images.push(`linear-gradient(90deg, transparent, ${INK})`);
@@ -25,7 +25,7 @@ function skin(b, track, ppb) {
     if (move === 'pulse') images.push(`repeating-linear-gradient(90deg, transparent 0, ${INK} ${step}px)`);
     if (move === 'swell') images.push(`repeating-linear-gradient(90deg, ${INK} 0, transparent ${step / 2}px, ${INK} ${step}px)`);
   }
-  images.push(list.length > 1 && step >= 3 ? `repeating-linear-gradient(90deg, ${b.blend ? [...list, list[0]].map((c, i) => `${c} ${i * step}px`).join(', ') : list.map((c, i) => `${c} ${i * step}px ${(i + 1) * step}px`).join(', ')})` : `linear-gradient(90deg, ${list[0]}, ${list.at(-1)})`);
+  images.push(list.length > 1 && step >= 3 ? `repeating-linear-gradient(90deg, ${b.blend ? [...list, list[0]].map((c, i) => `${c} ${i * step}px`).join(', ') : list.map((c, i) => `${c} ${i * turn}px ${(i + 1) * turn}px`).join(', ')})` : `linear-gradient(90deg, ${list[0]}, ${list.at(-1)})`);
   return images.join(', ');
 }
 const onScreen = (colour, extra) => `rgb(${screenColour(colour, extra).join(' ')})`;
@@ -116,7 +116,7 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
     if (d && !e.target.matches('input, [role=slider]')) {
       e.preventDefault();
       // Every press counts from where the blocks were first, so what they only pass on their way stays.
-      const size = e.shiftKey, was = nudge.current, on = was && was.out === blocks && was.size === size ? was : { base: blocks, by: 0, size }, by = on.by + d, mine = on.base.filter((b) => chosen.has(b.id));
+      const size = e.shiftKey, was = nudge.current, on = was && was.out === blocks && was.size === size && was.chosen === chosen ? was : { base: blocks, by: 0, size, chosen }, by = on.by + d, mine = on.base.filter((b) => chosen.has(b.id));
       if ((!size && Math.min(...mine.map((b) => b.from)) + by < 0) || Math.max(...mine.map((b) => b.to)) + by > last || (size && mine.some((b) => b.to + by <= b.from))) return;
       const out = lay(on.base, mine.map((b) => (size ? { ...b, to: b.to + by } : { ...b, from: b.from + by, to: b.to + by })), chosen);
       nudge.current = { ...on, by, out };

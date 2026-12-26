@@ -21,7 +21,7 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
   const setSong = (more, merge) => { const into = commit(); change((d) => { const c = into(d); return { ...c, songs: c.songs.map((s) => (s.guid === listed.guid ? { ...s, ...more } : s)) }; }, merge && `${listed.guid} ${merge}`); };
 
   /** A new tempo or first beat. The parts are fitted to it, and after half or double everything stays at the same time. */
-  const setTempo = (more, merge) => { const into = commit(), now = { ...listed, ...more, unclear: false }; setAuto(null); change((d) => { const c = into(d); return { ...c, songs: c.songs.map((s) => (s.guid === listed.guid ? { ...s, ...more, unclear: false } : s)), shows: c.shows.map((s) => (s.id === show.id ? retime(s, listed, now) : s)) }; }, merge && `${listed.guid} ${merge}`); };
+  const setTempo = (more, merge) => { const into = commit(); setAuto(null); change((d) => { const c = into(d), was = c.songs.find((s) => s.guid === listed.guid) ?? listed, now = { ...was, ...more }; return { ...c, songs: c.songs.map((s) => (s.guid === listed.guid ? { ...s, ...more, unclear: false } : s)), shows: c.shows.map((s) => (s.id === show.id ? retime(s, was, now) : s)) }; }, merge && `${listed.guid} ${merge}`); };
 
   // A show that SoundSwitch made comes with its own tempo and length.
   useEffect(() => { if (from) attempt(() => api.original(from)).then((o) => o && setOriginal({ ...o, ...timing(o.show) })); }, [from?.hash, attempt]);
@@ -97,7 +97,7 @@ function Strip({ parts, part, setPartId, song, audio, player, beatOf, msOf, last
     <Wave audio={audio} from={0} to={song.ms} height="100%" />
     {parts.map((p) => <button key={p.id} className="part" aria-pressed={p.id === part?.id} style={{ left: at(p.from), width: `calc(${(msOf(p.to) - msOf(p.from)) / song.ms * 100}% - 2px)`, '--tint': p.look ? css(LOOKS[p.look].tint[0]) : 'transparent' }} onClick={(e) => { if (e.detail) return; setPartId(p.id); player.seek(msOf(p.from)); }}><b>{p.name}</b>{p.look && <small>{LOOKS[p.look].name}</small>}</button>)}
     {parts.slice(0, -1).map((p, i) => <span key={p.id} className="edge" role="slider" tabIndex={0} aria-label={`Border after ${p.name}`} title="Drag to move. Hold Shift for whole bars" aria-valuemin={0} aria-valuemax={last} aria-valuenow={p.to} aria-valuetext={`Bar ${Math.floor(p.to / 4) + 1}${p.to % 4 >= 1 ? `, beat ${Math.floor(p.to % 4) + 1}` : ''}`} style={{ left: at(p.to) }} onPointerDown={(e) => { e.stopPropagation(); box.current.setPointerCapture(e.pointerId); drag.current = { i, was: parts }; }}
-      onKeyDown={(e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); setParts((l) => moveEdge(l, i, l[i].to + d * (e.shiftKey ? 4 : 1)), `edge ${p.id}`, { sure: true, edited: true }); } }} />)}
+      onKeyDown={(e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); setParts((l) => moveEdge(l, i, Math.round(l[i].to) + d * (e.shiftKey ? 4 : 1)), `edge ${p.id}`, { sure: true, edited: true }); } }} />)}
     <i className="playhead" ref={line} /></div>;
 }
 
