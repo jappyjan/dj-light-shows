@@ -1,0 +1,146 @@
+// A location is the folder a person opens: a stick, a music folder, a SoundSwitch folder or one project. This finds the projects in it, puts
+// together what the app knows about one, and saves into it.
+//
+// What SoundSwitch has no place for (stages, parts, looks, beat effects) is in a folder beside the project, `<name>.djlights/`:
+//   project.json              { format, id, name, files: { file in the .ssproj: its hash when we saved }, doc }
+//   originals/<hash>.ssfile   shows as SoundSwitch made them, because an edited show refers to its original
+// It belongs to the project with the same ID, so a new name does not lose it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { projectsIn } from '../../poc/src/project.js';
+import { buildFiles, openBase, openedProject, withPositions } from './project.js';
+import { hashOf, SaveError } from './saving.js';
+import { guidFrom } from './setup.js';
+
+export const FORMAT = 1;
+const SETUP = 'SoundSwitchVenues.bin', SONGS = 'SoundSwitchTrackMap.bin';
+const showName = (guid) => `{${guid}}.ssfile`;
+const slashes = (n) => n.split(path.sep).join('/');
+const inside = (folder, file) => { const r = path.relative(folder, file); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : null; };
+
+/** What a person chose, as { location, projects: [{ dir, name }] }. */
+export function lookAt(folder) {
+  const dir = path.resolve(folder);
+  if (!fs.existsSync(dir)) throw new SaveError('missing', 'This location is not connected');
+  if (!fs.statSync(dir).isDirectory()) throw new Error('Choose a folder');
+  const up = path.dirname(dir), named = (d) => path.basename(d).toLowerCase() === 'soundswitch';
+  if (dir.toLowerCase().endsWith('.ssproj')) return { location: named(up) ? path.dirname(up) : up, projects: [{ dir, name: path.basename(dir).slice(0, -7) }] };
+  return { location: named(dir) ? up : dir, projects: projectsIn(dir).map((d) => ({ dir: d, name: path.basename(d, '.ssproj') })) };
+}
+
+/** Work and backups are kept per project and place, so that two copies of one project never mix. */
+export const keyOf = (base) => guidFrom('place', base.id ?? '', base.dir);
+
+const ownFolder = (dir) => dir.replace(/\.ssproj$/i, '.djlights');
+function readOwn(folder) {
+  const file = path.join(folder, 'project.json');
+  if (!fs.existsSync(file)) return null;
+  let own;
+  try { own = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error('The app’s own file of this project is damaged. Restore a backup'); }
+  if (own.format > FORMAT) throw new Error('This project was saved by a newer version of this app. Update the app first');
+  return { ...own, folder };
+}
+/** The app's own data of a project: beside it, or under an old name of the same project. */
+function findOwn(base) {
+  const mine = ownFolder(base.dir), fits = (o) => o && (!base.id || !o.id || o.id === base.id), own = readOwn(mine);
+  if (fits(own)) return own;
+  if (!base.id) return null;
+  const up = path.dirname(base.dir), others = fs.readdirSync(up).filter((n) => /\.djlights$/i.test(n) && path.join(up, n) !== mine).map((n) => { try { return readOwn(path.join(up, n)); } catch { return null; } }).filter((o) => o?.id === base.id);
+  const alone = (o) => !fs.existsSync(o.folder.replace(/\.djlights$/i, '.ssproj'));
+  return others.find(alone) ?? others[0] ?? null;
+}
+
+/** The hashes of everything a save could replace. */
+function look(base) {
+  const seen = { [SETUP]: hashOf(base.setupFile), [SONGS]: hashOf(base.songFile) };
+  for (const n of fs.readdirSync(base.dir)) if (/^\{[0-9A-F-]{36}\}\.ssfile$/i.test(n)) seen[n.replace(/^.*$/, (x) => `${x.slice(0, 38).toUpperCase()}.ssfile`)] = hashOf(fs.readFileSync(path.join(base.dir, n)));
+  const own = path.join(ownFolder(base.dir), 'project.json');
+  seen.own = fs.existsSync(own) ? hashOf(fs.readFileSync(own)) : null;
+  return seen;
+}
+
+/** The positions of the project, and after them those that were made in this app. */
+const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !fresh.some((x) => x.id === p.id))];
+
+/**
+ * Opens one project: { doc, base, location, seen, key, notes }. `old` is what an earlier version of the app kept for it.
+ * Lights that were changed elsewhere count as they are in the project. A show that was changed elsewhere is opened as it is in the file, and
+ * our version stays as a show without a song.
+ */
+export function openPlace(dir, location, { before = null, old = null } = {}) {
+  const base = openBase(dir, before), seen = look(base), own = findOwn(base), fresh = openedProject(base), notes = [], key = keyOf(base);
+  if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], base: dir, name: base.name } : fresh, base, location, seen, key, notes };
+  const doc = { ...fresh, ...own.doc, version: 2, base: dir, name: base.name, removed: [], songs: own.doc.songs.map((s) => { const { file, ...rest } = s; return file ? { ...rest, mp3: path.join(location, ...file.split('/')) } : rest; }) };
+  if (own.files?.[SETUP] !== seen[SETUP]) {
+    Object.assign(doc, { lights: fresh.lights, nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
+    notes.push('The lights were changed outside this app. You see them as they are in the project');
+  }
+  let away = 0;
+  doc.shows = doc.shows.map((s) => {
+    const name = s.song && showName(s.song);
+    if (!name || !own.files?.[name] || seen[name] === own.files[name]) return s;
+    away++;
+    return { ...s, song: null, was: s.song, name: `${s.name} (your version)` };
+  });
+  if (away) notes.push(`${away === 1 ? 'A show was' : `${away} shows were`} changed outside this app. Your ${away === 1 ? 'version is' : 'versions are'} under “Shows without a song”`);
+  return { doc, base, location, seen, key, notes };
+}
+
+/** Always in the same order, so that the same content gives the same file. */
+const ordered = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
+/** The app's own files of a project, as { path: data }. Songs are named by their place in the location. */
+function ownFiles(doc, base, id, folder, hashes, mp3s, location, originalFile) {
+  const { base: _, name: __, removed: ___, version: ____, ...rest } = doc, dir = ownFolder(folder), files = {};
+  const songs = doc.songs.map(({ mp3, entry, ...s }) => { const file = mp3s[s.guid] ?? (mp3 && location && inside(location, mp3)); return { ...s, ...(file ? { file: slashes(file) } : {}) }; });
+  files[path.join(dir, 'project.json')] = Buffer.from(`${JSON.stringify({ format: FORMAT, id, name: doc.name, files: ordered(hashes), doc: ordered({ ...rest, songs }) }, null, 1)}\n`);
+  for (const s of doc.shows) if (s.from) files[path.join(dir, 'originals', `${s.from.hash}.ssfile`)] = originalFile(s.from);
+  return files;
+}
+/** Whether there is anything that SoundSwitch's own files do not say. */
+const plain = (doc) => !doc.shows.length && !doc.songs.length && !doc.stages?.length;
+
+/** The name of a new project folder, or a message why it cannot be used. */
+export function newPlace(location, name) {
+  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+|[. ]+$/g, '').slice(0, 100) || 'My lights', dir = path.join(location, 'SoundSwitch', `${safe}.ssproj`);
+  if (fs.existsSync(dir)) throw new SaveError('exists', `There is a project called “${safe}” here already. Choose another name`);
+  return dir;
+}
+
+/**
+ * Saves into the location. `seen` is what the files were like when they were opened: if someone else changed one that would be replaced, it
+ * stops with the code "outside" unless `force` is set. Gives { base, seen, songs, key, id } or `unchanged: true`.
+ */
+export function savePlace({ doc, dir, location, seen, before = null, force = false, originalFile, store }) {
+  if (!fs.existsSync(location)) throw new SaveError('missing', 'The location is not connected. Your work is kept. Connect it and save again');
+  const first = !fs.existsSync(dir);
+  if (first && seen) throw new SaveError('missing', 'The project is not in its place any more. Choose Save As');
+  // What was added to the song list elsewhere is kept: our changes go on top of the list as it is now.
+  const base = first ? null : openBase(dir, before), named = { ...doc, base: first ? null : dir, name: path.basename(dir).slice(0, -7) };
+  const { files, gone, mp3s, report, folder } = buildFiles(named, base, originalFile, { location });
+  const id = base?.id ?? (first ? doc.id : null), hashes = {}, own = path.relative(location, ownFolder(dir));
+  if (base) for (const n of [SETUP, ...doc.shows.filter((s) => s.song).map((s) => showName(s.song))]) { const d = files[path.join(folder, n)]; if (d) hashes[n] = hashOf(d); else if (fs.existsSync(path.join(dir, n))) hashes[n] = hashOf(fs.readFileSync(path.join(dir, n))); }
+  else for (const [n, d] of Object.entries(files)) if (path.dirname(n) === folder && (path.basename(n) === SETUP || path.basename(n).startsWith('{'))) hashes[path.basename(n)] = hashOf(d);
+  const ownName = path.join(own, 'project.json'), known = base && findOwn(base);
+  if (!plain(doc) || known) {
+    for (const [n, d] of Object.entries(ownFiles(named, base, id, path.join(location, folder), hashes, mp3s, location, originalFile))) { const rel = path.relative(location, n), at = path.join(location, rel); if (!fs.existsSync(at) || !fs.readFileSync(at).equals(d)) files[rel] = d; }
+    // Beside a project that has a new name now, its folder still has the old one.
+    if (known && known.folder !== ownFolder(dir) && !fs.existsSync(known.folder.replace(/\.djlights$/i, '.ssproj'))) for (const n of fs.readdirSync(known.folder, { recursive: true })) if (fs.statSync(path.join(known.folder, n)).isFile()) gone.push(path.relative(location, path.join(known.folder, n)));
+  }
+  if (base && seen && !force) {
+    const now = look(base), names = [...Object.keys(files), ...gone].filter((n) => path.dirname(n) === folder || n === ownName).map((n) => (n === ownName ? 'own' : path.basename(n))), other = names.filter((n) => (now[n] ?? null) !== (seen[n] ?? null));
+    if (other.length) throw new SaveError('outside', 'This project was changed outside this app since you opened it', { files: other });
+  }
+  const written = [...Object.keys(files), ...gone];
+  const backup = written.length ? store(keyFor(dir, id)).commit(files, gone, { name: named.name, why: 'save' }) : null;
+  const after = openBase(dir, base ?? before);
+  return { base: after, seen: look(after), key: keyOf(after), mp3s: Object.fromEntries(Object.entries(mp3s).map(([g, f]) => [g, path.join(location, f)])), report, written, backup, unchanged: !written.length };
+}
+const keyFor = (dir, id) => guidFrom('place', id ?? '', dir);
+
+/** The app's own files for a complete copy, so that the copy can be opened and changed too. */
+export const ownForCopy = (doc, base, originalFile) => (folder, files, mp3s) => {
+  if (plain(doc)) return {};
+  const hashes = {};
+  for (const n of [SETUP, ...doc.shows.filter((s) => s.song).map((s) => showName(s.song))]) { const d = files[path.join(folder, n)] ?? (base && fs.existsSync(path.join(base.dir, n)) ? fs.readFileSync(path.join(base.dir, n)) : null); if (d) hashes[n] = hashOf(d); }
+  return ownFiles({ ...doc, songs: doc.songs.map(({ mp3, ...s }) => s) }, base, base?.id ?? doc.id, folder, hashes, mp3s, null, originalFile);
+};

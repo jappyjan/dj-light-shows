@@ -1,0 +1,153 @@
+// The stage: what stands and hangs where, in metres. `x` goes from left (-) to right (+) as the crowd sees it, `y` is the height above the
+// floor, `z` goes from the front (0) to the back. The front view shows x and y, the top view x and z, both of the same things.
+//
+// A stage is { id, name, items, places }. An item is { id, kind, x, y, z, w, h, d, turn, lean, label }: `turn` as seen from above and `lean` as
+// seen from the front, in degrees. `places` has every light: { x, y, z, turn, hang, swapPan, swapTilt, on: { item, s } }. A light that is `on`
+// something is `s` of the way along it, from 0 to 1, and moves with it. The window uses this file.
+import { abilities } from './timeline.js';
+
+const DEG = Math.PI / 180, round = (v, step = 0.001) => Math.round(v / step) * step, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), tidy = (v) => Math.round(v * 1000) / 1000;
+/** Everything that can be put on a stage. `carries`: lights can hang on it. */
+export const KINDS = {
+  truss: { name: 'Truss', w: 4, h: 0.3, d: 0.3, y: 3, z: 2.5, carries: true },
+  tower: { name: 'Upright truss', w: 0.3, h: 3, d: 0.3, z: 2.5, carries: true },
+  stand: { name: 'Stand', w: 0.8, h: 2, d: 0.8, z: 2, carries: true },
+  tbar: { name: 'Stand with T-bar', w: 1.2, h: 2.4, d: 0.8, z: 2, carries: true },
+  desk: { name: 'DJ desk', w: 1.8, h: 1, d: 0.7, z: 1.5 },
+  riser: { name: 'Riser', w: 3, h: 0.4, d: 2, z: 2 },
+  speaker: { name: 'Speaker', w: 0.5, h: 1.5, d: 0.5, z: 1 },
+  screen: { name: 'Screen', w: 3, h: 1.7, d: 0.1, y: 1.2, z: 3.8 },
+  crowd: { name: 'Crowd', w: 8, h: 1.7, d: 3, z: -2.5 },
+  box: { name: 'Box', w: 1, h: 1, d: 1, z: 2, label: 'Box' },
+};
+export const ROOM = { w: 12, h: 5, d: 8 };
+const MIN = { truss: { w: 0.5 }, tower: { h: 0.5 }, stand: { h: 0.5 }, tbar: { h: 0.5, w: 0.4 } };
+
+export const newItem = (kind, id, at = {}) => { const { name, carries, ...k } = KINDS[kind]; return { id, kind, x: 0, y: 0, turn: 0, lean: 0, ...k, ...at }; };
+
+/** Where lights are fixed to something: from one end to the other, in metres. Null when it carries nothing. */
+export function rail(i) {
+  const c = Math.cos(i.turn * DEG), s = Math.sin(i.turn * DEG), lc = Math.cos(i.lean * DEG), ls = Math.sin(i.lean * DEG), along = (half, y) => [{ x: i.x - half * c * lc, y: y - half * ls, z: i.z - half * s * lc }, { x: i.x + half * c * lc, y: y + half * ls, z: i.z + half * s * lc }];
+  if (i.kind === 'truss') return along(i.w / 2, i.y);
+  if (i.kind === 'tbar') return along(i.w / 2, i.y + i.h);
+  if (i.kind === 'tower') return [{ x: i.x, y: i.y, z: i.z }, { x: i.x + i.h * ls, y: i.y + i.h * lc, z: i.z }];
+  if (i.kind === 'stand') return [{ x: i.x, y: i.y + i.h, z: i.z }, { x: i.x, y: i.y + i.h, z: i.z }];
+  return null;
+}
+/** Where a light really is. */
+export function spot(stage, place) {
+  const on = place.on && stage.items.find((i) => i.id === place.on.item), r = on && rail(on);
+  if (!r) return { x: place.x, y: place.y, z: place.z };
+  const [a, b] = r, s = place.on.s;
+  return { x: tidy(a.x + (b.x - a.x) * s), y: tidy(a.y + (b.y - a.y) * s), z: tidy(a.z + (b.z - a.z) * s) };
+}
+/** The nearest thing a light could be fixed to, as { item, s }, or null. `view` is "front" or "top": what the person cannot see does not count. */
+export function nearest(stage, p, view = 'front', reach = 0.35) {
+  const [u, v] = view === 'top' ? ['x', 'z'] : ['x', 'y'];
+  let best = null, far = reach;
+  for (const i of stage.items) {
+    const r = rail(i);
+    if (!r) continue;
+    const [a, b] = r, dx = b[u] - a[u], dy = b[v] - a[v], len = dx * dx + dy * dy, s = len ? clamp(((p[u] - a[u]) * dx + (p[v] - a[v]) * dy) / len, 0, 1) : i.kind === 'tower' ? 1 : 0.5;
+    const d = Math.hypot(p[u] - a[u] - dx * s, p[v] - a[v] - dy * s);
+    if (d < far) { far = d; best = { item: i.id, s: tidy(s) }; }
+  }
+  return best;
+}
+
+/** What a light looks like. */
+export function pictureKind(light, part = light.parts[0]) {
+  const a = abilities(light, part), has = (d) => part.channels.some((c) => c.does === d);
+  if (a.moves) return 'mover';
+  if (has('laser') || (a.risky && /laser/i.test(`${light.name} ${part.name}`))) return 'laser';
+  if (has('hazer') || has('smoke') || a.risky) return 'hazer';
+  if (a.control === 'uv') return 'uv';
+  if (a.control === 'colour') return /bar|leiste|strip|batten/i.test(part.name) && light.parts.length === 1 ? 'bar' : 'par';
+  if (a.control === 'brightness') return 'lamp';
+  if (has('relay')) return 'switch';
+  return 'other';
+}
+const FLOOR = new Set(['uv', 'hazer', 'laser', 'switch', 'other']), SPACE = 0.32;
+/** How wide a light is, in metres. One with several parts is a bar with all of them side by side. */
+export const widthOf = (light) => (light.parts.length > 1 ? light.parts.length * SPACE : { bar: 1, uv: 0.6 }[pictureKind(light)] ?? 0.34);
+export const partOffset = (light, i) => (i - (light.parts.length - 1) / 2) * SPACE;
+
+const placed = (stage, id, on, more = {}) => { const p = { turn: 0, hang: true, x: 0, y: 0, z: 0, ...more, on }; return { ...p, ...spot(stage, p) }; };
+/** Free places for lights that have none: on a truss, stand or T-bar where there is one, others on the floor. */
+export function freePlaces(stage, lights) {
+  const out = {}, carriers = stage.items.filter((i) => i.kind === 'truss' || i.kind === 'tbar'), taken = new Map(carriers.map((i) => [i.id, Object.values(stage.places).filter((p) => p.on?.item === i.id).map((p) => p.on.s)]));
+  let floor = Object.values(stage.places).filter((p) => !p.on && p.y < 0.5).length;
+  for (const l of lights) {
+    if (!FLOOR.has(pictureKind(l)) && carriers.length) {
+      // The middle of the widest gap that is left.
+      let best = null;
+      for (const i of carriers) { const s = [0, ...taken.get(i.id).slice().sort((a, b) => a - b), 1]; if (s.length === 2) { best = best && best.gap >= i.w ? best : { i, s: 0.5, gap: i.w }; continue; } s.slice(1).forEach((z, k) => { const edge = k === 0 || k === s.length - 2, gap = (z - s[k]) * i.w * (edge ? 1 : 0.5); if (!best || gap > best.gap + 1e-9) best = { i, gap, s: edge ? (k === 0 ? z / 3 : s[k] + (1 - s[k]) * 2 / 3) : (z + s[k]) / 2 }; }); }
+      taken.get(best.i.id).push(best.s);
+      out[l.id] = placed(stage, l.id, { item: best.i.id, s: tidy(best.s) });
+    } else { const side = floor % 2 ? 1 : -1, n = Math.floor(floor / 2); out[l.id] = { x: tidy(side * Math.max(0.5, 3.6 - n * 0.8)), y: 0, z: tidy(1.6 + (n % 3) * 0.5), turn: 0, hang: false, on: null }; floor++; }
+  }
+  return out;
+}
+/** Evenly on one truss, T-bar or upright, or along the floor (`item` null). */
+export function spread(stage, lights, item) {
+  const on = item && stage.items.find((i) => i.id === item), n = lights.length;
+  return Object.fromEntries(lights.map((l, k) => { const s = tidy((k + 0.5) / n); return [l.id, on ? placed(stage, l.id, { item, s }, { hang: on.kind !== 'stand' }) : { x: tidy(-4 + 8 * s), y: 0, z: 2, turn: 0, hang: false, on: null }]; }));
+}
+
+/** A simple room for a project that has no stage yet, with all its lights in it. */
+export function defaultStage(lights, name = 'Main stage') {
+  const stage = { id: 'first', name, items: [newItem('truss', 'truss', { w: 8, y: 3.2 }), newItem('tower', 'tower-left', { x: -4, h: 3.2 }), newItem('tower', 'tower-right', { x: 4, h: 3.2 }), newItem('desk', 'desk'), newItem('crowd', 'crowd')], places: {} };
+  const up = lights.filter((l) => !FLOOR.has(pictureKind(l))), down = lights.filter((l) => FLOOR.has(pictureKind(l)));
+  stage.places = { ...spread(stage, up, 'truss') };
+  stage.places = { ...stage.places, ...freePlaces(stage, down) };
+  return stage;
+}
+/** Every stage with every light in it, and no light that is gone. The same object when nothing had to be done. */
+export function fitStages(stages, lights) {
+  const ids = new Set(lights.map((l) => String(l.id)));
+  let changed = false;
+  const out = stages.map((s) => {
+    const missing = lights.filter((l) => !s.places[l.id]), gone = Object.keys(s.places).filter((id) => !ids.has(id));
+    if (!missing.length && !gone.length) return s;
+    changed = true;
+    const left = { ...s, places: Object.fromEntries(Object.entries(s.places).filter(([id]) => ids.has(id))) };
+    return { ...left, places: { ...left.places, ...freePlaces(left, missing) } };
+  });
+  return changed ? out : stages;
+}
+
+// --- Changing a stage ---------------------------------------------------------------------------------------------------------
+
+/** Lights that are fixed to something are always where it is. */
+export const settle = (stage) => ({ ...stage, places: Object.fromEntries(Object.entries(stage.places).map(([id, p]) => [id, p.on ? { ...p, ...spot(stage, p) } : p])) });
+/** Moves items and lights by the same distance, in metres. A light that hangs on something that moves too goes along anyway. */
+export function moveBy(stage, ids, d, { snap = 0, view = 'front', attach = true } = {}) {
+  const chosen = new Set(ids.map(String)), step = (v) => (snap ? tidy(round(v, snap)) : tidy(v)), items = stage.items.map((i) => (chosen.has(String(i.id)) ? { ...i, x: step(i.x + (d.x ?? 0)), y: Math.max(0, step(i.y + (d.y ?? 0))), z: step(i.z + (d.z ?? 0)) } : i)), next = { ...stage, items }, places = { ...stage.places };
+  for (const [id, p] of Object.entries(places)) {
+    if (p.on && chosen.has(String(p.on.item))) continue;
+    if (!chosen.has(`light ${id}`)) continue;
+    const at = { x: step(p.x + (d.x ?? 0)), y: Math.max(0, step(p.y + (d.y ?? 0))), z: step(p.z + (d.z ?? 0)) }, on = attach ? nearest(next, at, view) : null;
+    places[id] = on ? { ...p, ...at, on } : { ...p, ...at, on: null };
+  }
+  return settle({ ...next, places });
+}
+/** Changes one item. What hangs on it goes along. */
+export const setItem = (stage, id, more) => settle({ ...stage, items: stage.items.map((i) => { if (i.id !== id) return i; const n = { ...i, ...more }, min = MIN[i.kind] ?? {}; return { ...n, w: tidy(clamp(n.w, min.w ?? 0.1, 40)), h: tidy(clamp(n.h, min.h ?? 0.1, 20)), d: tidy(clamp(n.d, 0.1, 40)), y: Math.max(0, tidy(n.y)), x: tidy(n.x), z: tidy(n.z), turn: tidy(n.turn), lean: tidy(n.lean) }; }) });
+export const setPlace = (stage, id, more) => { const p = { ...stage.places[id], ...more }; return settle({ ...stage, places: { ...stage.places, [id]: p } }); };
+/** Takes a light off what it is fixed to. It stays where it is. */
+export const detach = (stage, id) => { const p = stage.places[id]; return { ...stage, places: { ...stage.places, [id]: { ...p, ...spot(stage, p), on: null } } }; };
+/** Removes items. Lights that were fixed to them stay where they are. */
+export function removeItems(stage, ids) {
+  const gone = new Set(ids), places = Object.fromEntries(Object.entries(stage.places).map(([id, p]) => [id, p.on && gone.has(p.on.item) ? { ...p, ...spot(stage, p), on: null } : p]));
+  return { ...stage, places, items: stage.items.filter((i) => !gone.has(i.id)) };
+}
+export const copyItems = (stage, ids, id) => { const made = stage.items.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, id: id(), x: tidy(i.x + 0.5) })); return { stage: { ...stage, items: [...stage.items, ...made] }, ids: made.map((i) => i.id) }; };
+
+/** Where the beam of a light goes, seen in one view: an angle in degrees, 0 is straight down (front) or to the crowd (top). */
+export function beam(place, state, view) {
+  const pan = ((state?.pan ?? 0.5) - 0.5) * (place.swapPan ? -1 : 1), tilt = ((state?.tilt ?? 0.5) - 0.5) * (place.swapTilt ? -1 : 1), moves = state?.pan != null || state?.tilt != null;
+  if (view === 'top') return { angle: place.turn + (moves ? pan * 270 : 0), length: 1 };
+  const up = place.hang ? 0 : 180;
+  // Left and right are seen from the front, up and down make the beam shorter or longer.
+  return { angle: up + (place.lean ?? 0) + (moves ? pan * 150 * (place.hang ? -1 : 1) : 0), length: moves ? 0.65 + 0.7 * clamp(0.5 + tilt, 0, 1) : 1 };
+}

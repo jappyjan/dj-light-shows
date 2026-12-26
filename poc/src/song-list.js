@@ -35,3 +35,20 @@ export function addToSongList(data, s) {
   if (readSongList(data).some((x) => x.guid === s.guid)) throw new Error('This song is in the song list already');
   return Buffer.concat([data.subarray(0, -8), writeSongList([s]).subarray(START)]);
 }
+
+/**
+ * Gives a song that is in the list without an ID the one of its show. `want` is what the list says about it: { title, artist, file }.
+ * Only this entry changes, everything before and after it stays as it was, byte for byte.
+ */
+export function giveSongId(data, want, guid) {
+  const io = new IO(data);
+  let found = null;
+  io.header(); io.k('song list', 1);
+  while (io.u32() === 1) {
+    const from = io.pos, s = song(io, { beats: [] });
+    if (s.guid === guid) throw new Error('This song is in the song list already');
+    if (!found && !s.guid && s.title === want.title && s.artist === want.artist && s.file === want.file) found = { from, to: io.pos, s };
+  }
+  if (!found) throw new Error('This song is not in the song list any more');
+  return Buffer.concat([data.subarray(0, found.from), writeSongList([{ ...found.s, guid }]).subarray(START + 4, -8), data.subarray(found.to)]);
+}

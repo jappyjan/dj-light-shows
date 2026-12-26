@@ -4,14 +4,18 @@ import path from 'node:path';
 import { attributesOf, readVenues } from '../vendor/ss-designer/venue.ts';
 import { readSongList } from './song-list.js';
 
-/** Accepts the stick itself, its SoundSwitch folder, or one project. */
-export function findProjects(folder) {
+/** All projects in a stick, a SoundSwitch folder or any other folder. None is not an error. */
+export function projectsIn(folder) {
   const dir = path.resolve(folder);
   if (!fs.existsSync(dir)) throw new Error(`There is no folder ${dir}`);
   if (dir.endsWith('.ssproj')) return [dir];
   const at = fs.existsSync(path.join(dir, 'SoundSwitch')) ? path.join(dir, 'SoundSwitch') : dir;
-  const found = fs.readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.endsWith('.ssproj')).map((e) => path.join(at, e.name));
-  if (!found.length) throw new Error(`No SoundSwitch project (a folder ending in .ssproj) in ${at}`);
+  return fs.readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.endsWith('.ssproj') && !e.name.startsWith('.')).map((e) => path.join(at, e.name)).sort();
+}
+/** The same, for those that need one. */
+export function findProjects(folder) {
+  const found = projectsIn(folder);
+  if (!found.length) throw new Error(`No SoundSwitch project (a folder ending in .ssproj) in ${path.resolve(folder)}`);
   return found;
 }
 

@@ -6,6 +6,8 @@ import { FULL } from '../../poc/src/script.js';
 
 export { beatClock, COLOURS, FULL };
 export const MOVES = ['on', 'blink', 'pulse', 'swell', 'fadein', 'fadeout', 'off'];
+/** How fast a strobe goes on lights that have no channel for it, in beats. */
+export const FLICKER = 0.125;
 export const INTENSITY = 4;
 /** Colours beside red, green and blue: amber, white and UV, one byte each. */
 export const EXTRA = { uv: 0xff00, 'white lamp': 0xff0000, 'amber lamp': 0xff000000 };
@@ -23,16 +25,16 @@ export function abilities(light, part) {
   const has = (d) => part.channels.some((c) => c.does === d), risky = RISKY.test(light.name) || RISKY.test(part.name) || part.channels.some((c) => ['hazer', 'smoke', 'laser'].includes(c.does));
   const control = has('red') && has('green') && has('blue') ? 'colour' : has('wheel') && has('brightness') ? 'colour' : has('uv') ? 'uv' : has('brightness') ? 'brightness' : null;
   return {
-    control, risky, dims: control !== null && !(control === 'uv' && !has('brightness')), lamps: [['uv', 'uv'], ['white', 'white lamp'], ['amber', 'amber lamp']].filter(([d]) => has(d)).map(([, n]) => n), moves: has('pan') || has('tilt'),
+    control, risky, dims: control !== null && !(control === 'uv' && !has('brightness')), strobes: has('strobe'), lamps: [['uv', 'uv'], ['white', 'white lamp'], ['amber', 'amber lamp']].filter(([d]) => has(d)).map(([, n]) => n), moves: has('pan') || has('tilt'),
     values: part.channels.filter((c) => VALUES.includes(c.does) && !(c.does === 'wheel' && control === 'colour')),
   };
 }
 
 /** Everything that gets a row in the timeline, in order. `extra` rows belong to the light with the same `row`. */
 export const tracksOf = (lights) => lights.flatMap((l) => l.parts.flatMap((p) => {
-  const a = abilities(l, p), name = l.parts.length > 1 ? p.name.replace(` - ${l.name}`, '') : l.name, common = { light: l.id, row: p.row, of: name, risky: a.risky, dims: false };
+  const a = abilities(l, p), name = l.parts.length > 1 ? p.name.replace(` - ${l.name}`, '') : l.name, common = { light: l.id, row: p.row, of: name, risky: a.risky, dims: false, moves: a.moves };
   return [
-    ...(a.control ? [{ ...common, id: String(p.row), name, kind: a.control, dims: a.dims, lamps: a.lamps }] : []),
+    ...(a.control ? [{ ...common, id: String(p.row), name, kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps }] : []),
     ...(a.moves ? [{ ...common, id: `${p.row}/pos`, name: 'Position', kind: 'position', extra: true }, { ...common, id: `${p.row}/shape`, name: 'Movement', kind: 'shape', extra: true }] : []),
     ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', extra: true })),
   ];
@@ -66,7 +68,33 @@ export function checkBlocks(blocks, tracks) {
   }
 }
 
-/** Brightness points (straight lines in between) and colour blocks of one light. */
+// Points, colours and stretches between two moments. The time `z` itself is not part of it any more.
+export function levelAt(keys, t) {
+  let lo = -1, hi = keys.length;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (keys[m].t <= t) lo = m; else hi = m; }
+  const a = keys[Math.max(0, lo)], b = keys[lo + 1];
+  if (!a) return 0;
+  return lo < 0 || !b || b.t === a.t ? a.level : Math.round(a.level + (b.level - a.level) * (t - a.t) / (b.t - a.t));
+}
+export function cutKeys(keys, a, z) {
+  if (!keys.length || z <= a) return [];
+  const out = keys.filter((k) => k.t >= a && k.t < z);
+  if (out[0]?.t !== a) out.unshift({ t: a, level: levelAt(keys, a) });
+  if (z !== Infinity && out.at(-1).t < z - 1) out.push({ t: z - 1, level: levelAt(keys, z - 1) });
+  return out;
+}
+export const mix = (a, b, x) => (x <= 0 ? a : x >= 1 ? b : [24, 16, 8, 0].reduce((n, s) => (n + Math.round(((a >>> s) & 255) * (1 - x) + ((b >>> s) & 255) * x) * 2 ** s), 0));
+const place = (s, t) => (t - s.start) / (s.end - s.start || 1);
+export const cutColours = (list, a, z) => (list ?? []).filter((c) => c.end > a && c.start < z).map((c) => {
+  const start = Math.max(c.start, a), end = Math.min(c.end, z), x = place(c, start), y = place(c, end);
+  return { start, end, from: mix(c.from, c.to, x), fromExtra: mix(c.fromExtra, c.toExtra, x), to: mix(c.from, c.to, y), toExtra: mix(c.fromExtra, c.toExtra, y) };
+});
+export const cutStrobes = (list, a, z) => (list ?? []).filter((c) => c.end > a && c.start < z).map((c) => { const start = Math.max(c.start, a), end = Math.min(c.end, z), at = (t) => c.from + (c.to - c.from) * place(c, t); return { ...c, start, end, from: at(start), to: at(end) }; });
+
+/**
+ * Brightness points (straight lines in between) and colour blocks of one light. A block with `whole` is a piece of a longer one: its pattern
+ * goes on as if nothing had been cut out. `low` is how dark a pulse or swell gets, in percent.
+ */
 export function lightKeys(blocks, clock, end, track) {
   const keys = [{ t: 0, level: 0 }], colours = [], strobes = [];
   const point = (t, level) => { if (t > keys.at(-1).t && t <= end) keys.push({ t, level }); };
@@ -76,9 +104,17 @@ export function lightKeys(blocks, clock, end, track) {
     const move = track.dims || b.move === 'off' ? b.move : b.move === 'on' ? 'on' : 'blink', full = track.dims ? Math.round(FULL * ((b.level ?? 100) / 100)) : FULL;
     if (move === 'off') continue;
     const stop = Math.min(clock(b.to), end);
+    if (b.whole) {
+      const a = clock(b.from), all = lightKeys([{ ...b, ...b.whole, whole: undefined }], clock, end, track), mine = a < stop ? cutKeys(all.keys, a, stop) : [];
+      mine.forEach((k, i) => (i ? point(k.t, k.level) : jump(k.t, k.level)));
+      colours.push(...cutColours(all.colours, a, stop)); strobes.push(...cutStrobes(all.strobes, a, stop));
+      if (keys.at(-1).level) jump(stop, 0);
+      continue;
+    }
+    const low = Math.round(full * (b.low ?? 0) / 100);
     if (b.strobe && track.dims) strobes.push({ start: clock(b.from), end: stop, from: b.strobe, to: b.strobe });
-    if (move === 'fadein') { jump(clock(b.from), 0); point(stop - 1, full); }
-    if (move === 'fadeout') { jump(clock(b.from), full); point(stop - 1, 0); }
+    if (move === 'fadein') { jump(clock(b.from), low); point(stop - 1, full); }
+    if (move === 'fadeout') { jump(clock(b.from), full); point(stop - 1, low); }
     const every = b.every || (move === 'swell' ? 4 : 1), names = track.kind === 'uv' ? ['uv'] : track.kind === 'brightness' ? [] : b.colours?.length ? b.colours : ['white'];
     for (let i = 0; b.from + i * every < b.to; i++) {
       const from = b.from + i * every, to = Math.min(from + every, b.to), t = clock(from), next = clock(to);
@@ -92,8 +128,8 @@ export function lightKeys(blocks, clock, end, track) {
       if (move === 'fadein' || move === 'fadeout') continue;
       if (move === 'on') { if (keys.at(-1).level !== full) jump(t, full); }
       else if (move === 'blink') { const level = i % 2 ? 0 : full; if (keys.at(-1).level !== level) jump(t, level); }
-      else if (move === 'pulse') { jump(t, full); point(next - 2, 0); }
-      else { jump(t, 0); point(clock((from + to) / 2), full); point(next - 2, 0); }
+      else if (move === 'pulse') { jump(t, full); point(next - 2, low); }
+      else { jump(t, low); point(clock((from + to) / 2), full); point(next - 2, low); }
     }
     if (keys.at(-1).level) jump(Math.min(clock(b.to), end), 0);
   }

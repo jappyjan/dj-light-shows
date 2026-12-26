@@ -1,0 +1,80 @@
+// The list of songs, also when it is very long. Made-up data only.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { readSongList, writeSongList } from '../../poc/src/song-list.js';
+import { Library, scan } from '../core/library.js';
+import { forStick } from '../core/mp3.js';
+import { manySongs } from './demo.js';
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-library-'));
+process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
+const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const entry = (guid, title, artist, file, more = {}) => ({ guid, title, artist, file, bpm: 120, ms: 60000, minor: 0, key: -1, grid: 1, beats: [{ first: 0.1, bpm: 120 }], ...more });
+const file = (name, more = {}) => ({ file: name, mp3: /\.mp3$/i.test(name), title: '', artist: '', id: null, ...more });
+const states = (l, filter = 'all') => Object.fromEntries(l.page({ filter }).rows.map((r) => [r.title, r.state]));
+
+test('markers and numbers are right', () => {
+  const l = new Library({ location: '/Volumes/STICK', guids: new Set([id(1), id(2), id(99)]), songs: [
+    entry(id(1), 'Has show', 'A', 'C:\\Music\\Has show.mp3'), entry(id(1), 'Has show', 'A', '/other/Has show.mp3'), entry(id(2), 'Show, no file', 'B', '/x/gone.mp3'),
+    entry(id(3), 'No show', 'C', '/x/No show.mp3'), entry(null, 'No ID', 'D', '/Users/dj/No ID.mp3'), entry(null, 'Missing', 'E', '/x/Missing.mp3'), entry(id(4), 'Flac', 'F', '/x/Flac.flac'),
+  ] });
+  l.setFiles([file('Has show.mp3', { id: id(1) }), file('Deep/No show.mp3', { title: 'No show', artist: 'C' }), file('No ID.mp3', { artist: 'D' }), file('Flac.flac'), file('New here.mp3')]);
+  assert.deepEqual(states(l), { 'Has show': 'show', 'Show, no file': 'show', 'No show': 'none', 'No ID': 'none', Missing: 'missing', Flac: 'mp3-only', 'New here': 'none', 'Song without a name': 'show' });
+  assert.deepEqual(l.page().counts, { here: 7, show: 3, none: 3, all: 8 });
+  assert.deepEqual(Object.keys(states(l, 'none')).sort(), ['New here', 'No ID', 'No show']);
+  assert.deepEqual(l.page({ text: 'd id', filter: 'all' }).rows.map((r) => r.title), ['No ID']);
+  assert.deepEqual(l.page({ filter: 'all', sort: 'show' }).rows.at(-1).title, 'Missing');
+  assert.equal(l.find(id(1)).mp3, '/Volumes/STICK/Has show.mp3');
+});
+
+test('what is not saved yet is in the list too', () => {
+  const l = new Library({ location: '/Volumes/STICK', guids: new Set([id(1)]), songs: [entry(id(1), 'One', 'A', '/x/One.mp3'), entry(null, 'Two', 'B', '/x/Two.mp3')] });
+  l.setFiles([file('One.mp3', { id: id(1) }), file('Two.mp3', { title: 'Two' }), file('Three.mp3')]);
+  const song = (guid, title, more) => ({ guid, title, artist: '', bpm: 100, ms: 1000, ...more });
+  const doc = { songs: [song(id(2), 'Two', { mp3: '/Volumes/STICK/Two.mp3', entry: { title: 'Two', artist: 'B', file: '/x/Two.mp3' } }), song(id(3), 'Three', { mp3: '/Volumes/STICK/Three.mp3' }), song(id(4), 'Elsewhere', { mp3: '/Users/dj/Elsewhere.mp3' })], shows: [id(2)], removed: [id(1)], changed: [id(2), id(4)] };
+  const { rows, counts } = l.page({ filter: 'all', doc });
+  assert.deepEqual(rows.map((r) => [r.title, r.state, r.unsaved]), [['Elsewhere', 'none', true], ['One', 'none', false], ['Three', 'none', false], ['Two', 'show', true]]);
+  assert.deepEqual(counts, { here: 4, show: 1, none: 3, all: 4 });
+  assert.equal(l.page({ filter: 'all' }).rows.length, 3);
+});
+
+test('files find their entry by path and name, and nothing is guessed when two would fit', () => {
+  const songs = [entry(id(1), 'Same', 'A', 'D:\\Music\\A\\Track.mp3'), entry(id(2), 'Same', 'B', 'D:\\Music\\B\\Track.mp3'), entry(id(3), 'Twin', 'C', '/a/Twin.mp3'), entry(id(4), 'Twin', 'C', '/b/Twin.mp3'), entry(id(5), 'Umlaut Ü', 'D', '/a/Umlaut U\u0308.mp3')];
+  const l = new Library({ location: '/Volumes/S', guids: new Set(), songs });
+  l.setFiles([file('Music/B/Track.mp3', { title: 'Same' }), file('Track.mp3', { title: 'Same', artist: 'A' }), file('Twin.mp3', { title: 'Twin', artist: 'C' }), file('Umlaut Ü.mp3', { title: 'Umlaut Ü' })]);
+  assert.equal(l.find(id(2)).mp3, '/Volumes/S/Music/B/Track.mp3');
+  assert.equal(l.find(id(5)).mp3, '/Volumes/S/Umlaut Ü.mp3');
+  assert.equal(l.find(id(3)).state, 'missing');
+  assert.equal(l.find(id(4)).state, 'missing');
+  assert.equal(l.page({ filter: 'here', text: 'twin' }).rows.length, 1);
+});
+
+test('looks through a location, and reads only what is new', async () => {
+  const noise = Buffer.alloc(4000, 3); noise.writeUInt32BE(0xfffb9000, 0);
+  const tagged = forStick(noise, { title: 'Tagged', artist: 'X' }), put = (n, d) => { const f = path.join(work, n); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, d); return f; };
+  put('Music/a.mp3', tagged.data); put('b.MP3', noise); put('c.flac', noise); put('note.txt', noise); put('._a.mp3', noise); put('.hidden/d.mp3', noise); put('X.ssproj/e.mp3', noise);
+  fs.symlinkSync(path.join(work, 'Music'), path.join(work, 'Link'));
+  const first = await scan(work), short = (r) => r.files.map((f) => [f.file, f.title, f.id, f.mp3]).sort();
+  assert.deepEqual(short(first), [['Music/a.mp3', 'Tagged', tagged.guid, true], ['b.MP3', '', null, true], ['c.flac', '', null, false]]);
+  first.known['b.MP3'][2] = { title: 'Remembered', artist: '', id: null };
+  assert.equal((await scan(work, { known: first.known })).files.find((f) => f.file === 'b.MP3').title, 'Remembered');
+  fs.utimesSync(path.join(work, 'b.MP3'), 1, 1);
+  assert.equal((await scan(work, { known: first.known })).files.find((f) => f.file === 'b.MP3').title, '');
+});
+
+test('123,301 songs: opened within 3 seconds, every search within 200 ms', () => {
+  const { songs, guids, files } = manySongs(), data = writeSongList(songs), took = (go) => { const t = performance.now(), value = go(); return [performance.now() - t, value]; };
+  const [opening, l] = took(() => { const x = new Library({ songs: readSongList(data), guids, location: '/Volumes/STICK' }); x.setFiles(files); x.page(); return x; });
+  assert.ok(opening < 3000, `opening took ${opening} ms`);
+  assert.equal(l.page().counts.all, new Set(songs.map((s, i) => s.guid ?? i)).size);
+  const doc = { songs: [{ guid: id(7), title: 'Mine', artist: 'Me', bpm: 1, ms: 1, mp3: '/x.mp3' }], shows: [id(7)], removed: [], changed: [id(7)] };
+  l.page({ sort: 'artist' });
+  for (const q of [{ filter: 'all' }, { filter: 'all', text: 'night' }, { filter: 'none' }, { filter: 'all', from: 90000 }, { filter: 'all', doc }, { filter: 'all', sort: 'show' }, { filter: 'all', sort: 'artist', doc }, { text: 'zzz' }]) {
+    const [ms, r] = took(() => l.page(q));
+    assert.ok(ms < 200, `${JSON.stringify(q)} took ${ms} ms`);
+    assert.ok(r.rows.length <= 60);
+  }
+});
