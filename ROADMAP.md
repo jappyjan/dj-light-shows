@@ -28,6 +28,8 @@ Everything still open is in the [issues](https://github.com/jappyjan/dj-light-sh
 **Short term**
 
 - [Test the app's files on a real Denon](https://github.com/jappyjan/dj-light-shows/issues/11)
+- [Update the app by itself from GitHub releases](https://github.com/jappyjan/dj-light-shows/issues/18)
+- [Windows version](https://github.com/jappyjan/dj-light-shows/issues/17)
 - [Save unsaved work to another place when the original location is gone for good](https://github.com/jappyjan/dj-light-shows/issues/8)
 - [Create new lights with several parts](https://github.com/jappyjan/dj-light-shows/issues/14)
 - [Support more than one DMX universe](https://github.com/jappyjan/dj-light-shows/issues/4)
@@ -38,6 +40,7 @@ Everything still open is in the [issues](https://github.com/jappyjan/dj-light-sh
 
 **Mid term**
 
+- [Use the app on an iPad](https://github.com/jappyjan/dj-light-shows/issues/16)
 - [Control One: send DMX from the Mac](https://github.com/jappyjan/dj-light-shows/issues/10)
 - [Control One: play looks live with its pads and knobs](https://github.com/jappyjan/dj-light-shows/issues/13)
 - [A library of ready-made devices](https://github.com/jappyjan/dj-light-shows/issues/5)
