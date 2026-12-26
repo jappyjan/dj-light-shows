@@ -41,6 +41,15 @@ test('what is not saved yet is in the list too', () => {
   assert.equal(l.page({ filter: 'all' }).rows.length, 3);
 });
 
+test('a song whose file was copied here without an ID stays one line', () => {
+  const l = new Library({ location: '/Volumes/STICK', guids: new Set(), songs: [entry(id(1), 'Lost', 'A', '/x/Lost.mp3'), entry(null, 'Whole path', 'B', '/Users/dj/Whole.mp3')] });
+  l.setFiles([file('Lost copy.mp3', { title: 'Added One' }), file('Another.mp3')]);
+  const doc = { songs: [{ guid: id(1), title: 'Lost', artist: 'A', bpm: 100, ms: 1000, mp3: '/Volumes/STICK/Lost copy.mp3' }], shows: [], removed: [], changed: [id(1)] };
+  for (const sort of ['title', 'artist', 'show']) assert.deepEqual(l.page({ filter: 'here', sort, doc }).rows.map((r) => r.title).sort(), ['Another', 'Lost']);
+  assert.equal(l.page({ filter: 'here' }).rows.length, 2); assert.equal(l.find('nothing', doc), null);
+  assert.equal(l.entryAt('/Users/dj/Whole.mp3').title, 'Whole path'); assert.equal(l.entryAt('/x/Lost.mp3'), null);
+});
+
 test('a new show for a file without an ID stays one line, also when the list has no such song', () => {
   const l = new Library({ location: '/Volumes/STICK', guids: new Set(), songs: [entry(id(1), 'One', 'A', '/x/One.mp3')] });
   l.setFiles([file('Night Bus.mp3', { title: 'Night Bus' })]);

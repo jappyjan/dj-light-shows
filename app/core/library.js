@@ -110,7 +110,8 @@ export class Library {
     const touch = songs.size || shows.size || removed.size;
     const rows = !touch ? this.#rows : this.#rows.map((r) => {
       const s = songs.get(r.guid) ?? (!r.guid && byEntry.size && r.from ? byEntry.get(JSON.stringify([r.from.title, r.from.artist, r.from.file])) : null) ?? (r.file && !r.guid ? byFile.get(plain(r.file)) : null);
-      if (s && used.has(s.guid)) return r;
+      // The song has its row already, so this is only its file.
+      if (s && used.has(s.guid)) return r.guid ? r : null;
       const guid = s?.guid ?? r.guid;
       if (s) used.add(s.guid);
       const show = guid && (shows.has(guid) || (r.show && !removed.has(guid)));
@@ -135,7 +136,7 @@ export class Library {
     } else {
       const by = { title: (a, b) => compare(a.title, b.title) || compare(a.artist, b.artist), artist: (a, b) => compare(a.artist, b.artist) || compare(a.title, b.title) }[sort];
       if (!this.#base.has(sort)) this.#base.set(sort, this.#rows.map((_, i) => i).sort((a, b) => by(this.#rows[a], this.#rows[b])));
-      out = this.#base.get(sort).map((i) => rows[i]);
+      out = this.#base.get(sort).map((i) => rows[i]).filter(Boolean);
       for (const r of rows.slice(this.#rows.length)) { let lo = 0, hi = out.length; while (lo < hi) { const m = (lo + hi) >> 1; if (by(out[m], r) <= 0) lo = m + 1; else hi = m; } out.splice(lo, 0, r); }
     }
     this.#orders.set(sort, out);
@@ -175,6 +176,8 @@ export class Library {
     return { key: r.key, guid: r.guid, id: r.id ?? null, title: r.title, artist: r.artist, bpm: r.bpm, ms: r.ms, first: r.first, steady: r.steady, listed: r.listed, entry: r.listed && !this.#listedId(r) ? r.from : null, state: this.stateOf(r), there: !!file, here: !!(r.file || r.own), unsaved: !!r.unsaved, saved: !!r.guid && this.guids.has(r.guid) };
   }
   #listedId(r) { return this.#entries.length && !r.key.startsWith('entry '); }
+  /** The song of the list without an ID whose whole path is this file. */
+  entryAt(file) { const p = plain(file), all = this.#entries.filter((e) => !e.guid && plain(slashes(e.path)) === p); return all.length === 1 ? all[0] : null; }
   /** One song by its key. */
-  find(key, doc = null) { const r = this.#with(doc).find((x) => x.key === key || x.guid === key); return r ? { ...this.#forWindow(r), mp3: this.fileOf(r) } : null; }
+  find(key, doc = null) { const r = this.#with(doc).find((x) => x && (x.key === key || x.guid === key)); return r ? { ...this.#forWindow(r), mp3: this.fileOf(r) } : null; }
 }
