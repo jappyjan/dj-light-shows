@@ -30,7 +30,7 @@ export function Live({ doc, attempt, stages, stage, setStageId }) {
           : s === 'waiting' ? <ol className="steps">{HELP.map((h) => <li key={h}>{h}</li>)}</ol>
             : s === 'busy' ? <><p>Close SoundSwitch and other lighting programs.</p><button className="main" onClick={begin}>Try again</button></>
               : <p>The player uses universe {status.universe}. Set it to universe 1.</p>}
-        {s === 'waiting' && <p className="soft">Still nothing? Close other lighting programs on this Mac.</p>}</div>}
+        {s === 'waiting' && !status.blocked && <p className="soft">Still nothing? Close other lighting programs. In System Settings, Privacy &amp; Security, Local Network, turn on DJ Light Shows.</p>}</div>}
       {s === 'lost' && <div className="card small" role="alert"><h2>Signal lost</h2><p>It connects again by itself.</p></div>}</div>
   </section>;
 }

@@ -1,20 +1,20 @@
 // One song: its parts, a look for each of them, and beat effects on top. The picture above shows what the lights will really do.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { effectOf, effectsFor, joinPart, LOOKS, applyMood, MOODS, moveEdge, splitPart } from '../core/looks.js';
-import { timing } from '../core/original.js';
-import { isLook, tracksOf } from '../core/timeline.js';
+import { partsOf, timing } from '../core/original.js';
+import { commonTracks, isLook, tracksOf } from '../core/timeline.js';
 import { api } from './api.js';
 import { readAudio } from './audio.js';
 import { Beats } from './beats.jsx';
 import { Colours, css, Effects, Looks, makeEffect, Movement } from './looks.jsx';
 import { partsFrom } from './find.js';
-import { Choice, clamp, Icon, newId, NumberField, Slider, TextField, time, typing, useFrame, useKey, Wave } from './parts.jsx';
+import { Choice, clamp, Icon, mouse, newId, NumberField, Slider, TextField, time, typing, useFrame, useKey, Wave } from './parts.jsx';
 import { StageView } from './picture.jsx';
 import { useSeen } from './see.js';
 
 const ALL = { id: 'all', name: 'All lights', kind: 'colour', dims: true, lamps: [] };
 
-export function Song({ doc, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go }) {
+export function Song({ doc, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
   const [original, setOriginal] = useState(null), [sound, setSound] = useState({ file: null }), [auto, setAuto] = useState(null), [mode, setMode] = useState('look'), [partId, setPartId] = useState(null), [view, setView] = useState('front'), [draft, setDraft] = useState(null), [finding, setFinding] = useState(false), [, redraw] = useReducer((n) => n + 1, 0), clock = useRef(null), screen = useRef(null);
   const from = show.from, song = useMemo(() => (original ? { ...listed, first: original.first, bpm: original.bpm, ms: Math.max(listed.ms, original.end) } : listed), [listed, original]);
   const setShow = useCallback((make, merge) => { const into = commit(); change((d) => { const c = into(d); return { ...c, shows: c.shows.map((s) => (s.id === show.id ? make(s) : s)) }; }, merge && `${show.id} ${merge}`); }, [commit, change, show.id]);
@@ -40,13 +40,19 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
   };
 
   const all = useMemo(() => tracksOf(doc.lights), [doc.lights]);
+  /** The show as SoundSwitch made it. When ours is in the project already, the first one has to be written there again. */
+  const goBack = () => {
+    const rows = new Set(original.show.venues.find((v) => v.guid === from.venue)?.rows.map((r) => r.id)), own = all.filter((t) => rows.has(t.row));
+    if (inFile) setShow(({ parts, sure, ...s }) => ({ ...s, blocks: partsOf(original.show, from.venue, [...commonTracks(own, { main: true, cues: true }), ...own]) })); else change((d) => ({ ...d, shows: d.shows.filter((s) => s.id !== show.id) }));
+    say('Your changes are gone. Undo brings them back');
+  };
   const tracks = useMemo(() => { if (!from) return all; const rows = new Set(original?.show.venues.find((v) => v.guid === from.venue)?.rows.map((r) => r.id)); return all.filter((t) => rows.has(t.row) && (['relay', 'value'].includes(t.kind) || from.tracks.includes(t.id))); }, [all, from, original]);
   /** Every light, or part of a light, that gets a row. */
   const rows = useMemo(() => { const looks = tracks.filter(isLook), have = new Set(looks.map((t) => t.row)); return [...looks, ...tracks.filter((t) => t.kind === 'position' && !have.has(t.row)).map((t) => ({ ...t, id: String(t.row), name: t.of, kind: 'none', extra: false }))]; }, [tracks]);
   const everyone = useMemo(() => ({ ...ALL, lamps: [...new Set(rows.flatMap((t) => (t.risky ? [] : t.lamps ?? [])))], moves: rows.some((t) => t.moves && !t.risky) }), [rows]);
   const { at, picture, wrong } = useSeen(doc, loading ? null : show, song), frame = useCallback(() => at(player.position()), [at, player]);
   useFrame(player, (ms) => { if (clock.current) clock.current.textContent = `${time(ms)} / ${time(song.ms)}`; });
-  useKey((e) => { if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen(); if (e.key === ' ' && !typing(e) && !e.target.closest('button, summary, [role=slider]') && !document.querySelector('dialog[open]')) { e.preventDefault(); player.toggle(); } });
+  useKey((e) => { if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen(); if (e.key === ' ' && !typing(e) && (mouse || !e.target.closest('button, summary, [role=slider]')) && !document.querySelector('dialog[open]')) { e.preventDefault(); player.toggle(); } });
 
   const moods = !from && <span className="moods" role="group" aria-label="Do it for me"><span>Do it for me</span>{Object.entries(MOODS).map(([id, m]) => <button key={id} onClick={() => setParts((l) => applyMood(l, id))}>{m.name}</button>)}</span>;
   return <section className="editor">
@@ -62,7 +68,7 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
     <div className="part-tools">{part && <>
       <Choice label="What to change" value={mode} onChange={setMode} list={[['look', 'Look'], ['beats', 'Beats'], ['details', 'Details']]} />
       <TextField className="inline" label="Part" value={part.name} onChange={(name) => setPart((p) => ({ ...p, name }), 'name')} />
-      <button onClick={() => { const b = Math.round(beatOf(player.position())); if (b <= part.from || b >= part.to) return say('First click in this part, where you want to split it', 'bad'); const id = newId(); setParts((l) => splitPart(l, part.id, b, id), null, { sure: true }); setPartId(id); }}>Split at line</button>
+      <button onClick={() => { const b = Math.round(beatOf(player.position())); if (b <= part.from || b >= part.to) return say('First click in this part, where you want to split it'); const id = newId(); setParts((l) => splitPart(l, part.id, b, id), null, { sure: true }); setPartId(id); }}>Split at line</button>
       <button disabled={part === parts.at(-1)} onClick={() => setParts((l) => joinPart(l, part.id), null, { sure: true })}>Join with next</button>
       <button disabled={!audio || finding} onClick={findAgain}>{finding ? 'Listening…' : 'Find again'}</button>
       <span className="grow" />{!sure && <span className="check"><Icon n="missing" size={16} />Not sure. Please check the parts<button onClick={() => setParts((l) => l, null, { sure: true })}>OK</button></span>}</>}
@@ -71,7 +77,7 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
     <div className="lower">{part && !loading && <>
       {mode === 'look' && <LookPanel key={part.id} {...{ part, setPart, rows, everyone, moods, positions: doc.positions, recorded: !!from }} />}
       {mode === 'beats' && <Beats {...{ doc, show, setShow, song, part, tracks, rows, everyone, player, beatOf, msOf, last, picture, original, say, cues: about.cues, go }} />}
-      {mode === 'details' && <Details {...{ show, song, listed, setSong, audio, player, attempt, say, change, original, still: from ? all.filter((t) => !t.extra && !tracks.includes(t)) : [], back }} />}</>}</div>
+      {mode === 'details' && <Details {...{ show, song, listed, setSong, audio, player, attempt, say, original, still: from ? all.filter((t) => !t.extra && !tracks.includes(t)) : [], goBack }} />}</>}</div>
   </section>;
 }
 
@@ -101,19 +107,19 @@ function LookPanel({ part, setPart, rows, everyone, moods, positions, recorded }
       : <div className="own">
         {isLook(t) && <Effects list={effectsFor(t).filter((x) => x !== 'move')} all value={own ? effectOf(own) : null} onChange={(id) => put(makeEffect(id, own))} extra={<button aria-pressed={!own} onClick={() => setOwn(t.id, null)}>{t.risky ? 'Not running' : 'Like the others'}</button>} />}
         {own && own.move !== 'off' && <div className="pair">{t.kind === 'colour' && <Colours value={own.colours} many lamps={t.lamps} onChange={(colours) => put({ colours })} />}{t.dims && <Slider label="Brightness" value={own.level ?? 100} min={5} onChange={(level) => put({ level }, `${t.id} level`)} />}</div>}
-        {t.moves && <><h3>Movement</h3><div className="line"><button aria-pressed={!movement} onClick={() => setOwn(`${t.row}/move`, null)}>As in the look</button></div><Movement value={movement ?? { shape: undefined }} positions={positions} more onChange={(more, merge) => setOwn(`${t.row}/move`, { ...makeEffect('move'), shape: null, ...movement, ...more }, merge && `${t.id} ${merge}`)} /></>}
+        {t.moves && <><h3>Movement</h3><div className="line"><button aria-pressed={!movement} onClick={() => setOwn(`${t.row}/move`, null)}>As in the look</button></div><Movement value={movement}  positions={positions} more onChange={(more, merge) => setOwn(`${t.row}/move`, { ...makeEffect('move'), shape: null, ...movement, ...more }, merge && `${t.id} ${merge}`)} /></>}
         {t.risky && <p className="soft">Only runs where you turn it on.</p>}
       </div>}
   </div>;
 }
 /** Tempo, first beat and file of the song, and what is special about this show. */
-function Details({ show, song, listed, setSong, audio, player, attempt, say, change, original, still, back }) {
+function Details({ show, song, listed, setSong, audio, player, attempt, say, original, still, goBack }) {
   const [click, setClick] = useState(player.click), set = (more, merge) => setSong({ ...more, unclear: false }, merge);
   return <div className="details">
-    {original ? <><p>{Math.round(song.bpm * 100) / 100} bpm, as SoundSwitch saved it.</p>{still.length > 0 && <p className="soft">Not part of this show: {still.map((t) => t.name).join(', ')}.</p>}<button className="bad" onClick={() => { change((d) => ({ ...d, shows: d.shows.filter((s) => s.id !== show.id) })); say('Your changes are gone. Undo brings them back'); }}>Back to the SoundSwitch show</button></>
+    {original ? <><p>{Math.round(song.bpm * 100) / 100} bpm, as SoundSwitch saved it.</p>{still.length > 0 && <p className="soft">Not part of this show: {still.map((t) => t.name).join(', ')}.</p>}<button className="bad" onClick={goBack}>Back to the SoundSwitch show</button></>
       : <><div className="exact"><NumberField label="Tempo" value={Math.round(song.bpm * 1000) / 1000} min={40} max={250} step={0.001} suffix="bpm" onChange={(bpm) => set({ bpm }, 'bpm')} /><NumberField label="First beat" value={Math.round(song.first)} min={1} max={60000} suffix="ms" onChange={(first) => set({ first }, 'first')} /></div>
         <div className="line"><button disabled={song.bpm < 80} onClick={() => set({ bpm: song.bpm / 2 })}>Half</button><button disabled={song.bpm > 125} onClick={() => set({ bpm: song.bpm * 2 })}>Double</button><button onClick={() => set({ first: Math.max(1, song.first - 10) }, 'nudge')}>Earlier</button><button onClick={() => set({ first: song.first + 10 }, 'nudge')}>Later</button>
-          <button disabled={!audio} onClick={async () => { const f = await attempt(() => audio.listen(null)); if (f?.beat) set({ bpm: f.beat.bpm, first: f.beat.first }); else say('No clear beat was found', 'bad'); }}>Find again</button></div>
+          <button disabled={!audio} onClick={async () => { const f = await attempt(() => audio.listen(null)); if (f?.beat) set({ bpm: f.beat.bpm, first: f.beat.first }); else say('No clear beat was found', 'bad'); }}>Find tempo again</button></div>
         {song.unclear && <p className="wrong">The tempo is not clear. Please check it with the click.</p>}{listed.steady === false && <p className="wrong">The tempo of this song changes. The show follows only the first one.</p>}</>}
     <label className="tick"><input type="checkbox" checked={click} onChange={(e) => { player.click = e.target.checked; setClick(e.target.checked); }} />Click on every beat</label>
     <p className="soft">{listed.mp3 ? listed.mp3.split('/').pop() : 'No music file. The show can be edited without sound.'}</p>

@@ -1,5 +1,5 @@
 // Small things that several screens use.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 export const newId = () => crypto.randomUUID();
 export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -20,10 +20,10 @@ export const Icon = ({ n, size = 20 }) => <svg className="ico" width={size} heig
 /** A number that can be typed freely. It counts when it makes sense, and jumps back when it does not. */
 export function NumberField({ label, value, min, max, step = 1, onChange, suffix, className, hidden = false }) {
   const [text, setText] = useState(null), shown = text ?? String(value);
-  const take = (t) => { const n = Number(t.replace(',', '.')); if (t.trim() && Number.isFinite(n) && n >= min && n <= max && (step < 1 || Number.isInteger(n))) onChange(n); };
+  const fits = (t) => { const n = Number(t.replace(',', '.')); return t.trim() && Number.isFinite(n) && n >= min && n <= max && (step < 1 || Number.isInteger(n)) ? n : null; }, take = (t) => { const n = fits(t); if (n !== null) onChange(n); };
   return (
     <label className={`field ${className ?? ''}`}>{!hidden && <span>{label}</span>}
-      <span className="with-suffix"><input inputMode="decimal" aria-label={hidden ? label : undefined} value={shown} onChange={(e) => { setText(e.target.value); take(e.target.value); }} onBlur={() => setText(null)}
+      <span className="with-suffix"><input inputMode="decimal" aria-label={hidden ? label : undefined} aria-invalid={(text !== null && fits(text) === null) || undefined} value={shown} onChange={(e) => { setText(e.target.value); take(e.target.value); }} onBlur={() => setText(null)}
         onKeyDown={(e) => { const size = step < 1 ? Math.max(step, 0.1) : 1, d = { ArrowUp: size, ArrowDown: -size }[e.key]; if (d) { e.preventDefault(); setText(null); onChange(clamp(Math.round((value + d) * 1000) / 1000, min, max)); } }} />{suffix && <i>{suffix}</i>}</span>
     </label>
   );
@@ -33,13 +33,24 @@ export const Slider = ({ label, value, unit = '%', min = 0, max = 100, step = 5,
 /** Buttons of which one is chosen. `list` is [[value, name]]. */
 export const Choice = ({ label, value, onChange, list, small }) => <span className={`seg${small ? ' small' : ''}`} role="group" aria-label={label}>{list.map(([v, name]) => <button key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{name}</button>)}</span>;
 
-/** A window in the window. Escape and a click beside it close it. */
+// Everything outside an open sheet cannot be used, so messages have to be inside the top one.
+const sheets = [], watching = new Set(), shift = (go) => { go(); for (const f of watching) f(); };
+export const useTopSheet = () => useSyncExternalStore((f) => { watching.add(f); return () => watching.delete(f); }, () => sheets.at(-1) ?? null);
+/** A window in the window. Escape and a click beside it close it. The keyboard starts at its field or main button, and goes back to where it was. */
 export function Sheet({ title, close, children, wide }) {
   const box = useRef(null);
-  useEffect(() => { const d = box.current; d.showModal(); return () => d.close(); }, []);
+  useLayoutEffect(() => {
+    const d = box.current, was = document.activeElement;
+    d.showModal(); (d.querySelector('input:not([type=checkbox]), .foot .main:not(:disabled)'))?.focus({ preventScroll: true });
+    shift(() => sheets.push(d));
+    return () => { d.close(); shift(() => sheets.splice(sheets.indexOf(d), 1)); if (was?.isConnected) was.focus({ preventScroll: true }); };
+  }, []);
   return <dialog ref={box} className={wide ? 'wide' : undefined} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} onPointerDown={(e) => { if (e.target === box.current) close(); }}><div><h2>{title}</h2>{children}</div></dialog>;
 }
 
+/** Whether the last thing the person used was the mouse. Then Space plays, also when a button was clicked just before. */
+export let mouse = false;
+addEventListener('pointerdown', () => { mouse = true; }, true); addEventListener('keydown', (e) => { if (e.key === 'Tab' || e.key.startsWith('Arrow')) mouse = false; }, true);
 /** The latest version of a function, so that listeners do not have to be renewed. */
 export function useLatest(f) { const r = useRef(f); r.current = f; return useCallback((...a) => r.current(...a), []); }
 export function useKey(go) { const f = useLatest(go); useEffect(() => { addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [f]); }

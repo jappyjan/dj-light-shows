@@ -46,9 +46,10 @@ export function Path({ shape, size = 1 }) {
 }
 /** Where a movement goes, how, how fast and how wide. `value` is { position, shape, speed, size }. `more`: also what is rarely needed. */
 export function Movement({ value, onChange, positions, more = false }) {
+  // Without a value nothing is chosen: the light moves as in the look.
   const v = { speed: 40, size: 40, ...value }, shapes = more ? SHAPES.map((_, i) => i) : [0, 1, 2, 5];
   return <div className="movement">
-    <div className="ways" role="group" aria-label="Movement"><button aria-pressed={v.shape == null} onClick={() => onChange({ shape: null })}>Still</button>{shapes.map((i) => <button key={i} aria-label={SHAPES[i]} title={SHAPES[i]} aria-pressed={v.shape === i} onClick={() => onChange({ shape: i })}><Path shape={i} /></button>)}</div>
+    <div className="ways" role="group" aria-label="Movement"><button aria-pressed={!!value && v.shape == null} onClick={() => onChange({ shape: null })}>Still</button>{shapes.map((i) => <button key={i} aria-label={SHAPES[i]} title={SHAPES[i]} aria-pressed={v.shape === i} onClick={() => onChange({ shape: i })}><Path shape={i} /></button>)}</div>
     {v.shape != null && <div className="pair"><Slider label="Speed" value={v.speed} onChange={(speed) => onChange({ speed }, 'speed')} /><Slider label="Size" value={v.size} onChange={(size) => onChange({ size }, 'size')} /></div>}
     <label className="field"><span>Points at</span><select value={v.position ?? ''} onChange={(e) => onChange({ position: e.target.value || undefined })}><option value="">Where it is</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
   </div>;

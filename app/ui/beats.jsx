@@ -9,7 +9,7 @@ import { Canvas, Choice, clamp, count, Icon, newId, NumberField, Sheet, Slider, 
 const HEAD = 150, INK = 'rgba(10,10,14,.84)', isValue = (t) => t.kind === 'relay' || t.kind === 'value', event = (t) => t && t.kind !== 'none' && isEvent(t);
 const EVERY = [[0.25, '¼ beat'], [0.5, '½ beat'], [1, 'Beat'], [2, '2 beats'], [4, 'Bar'], [8, '2 bars']], everyOf = (b) => b.every || (b.move === 'swell' ? 4 : 1);
 /** Beats as "bar 3" or "bar 3, beat 2". */
-const spot = (beat) => `bar ${Math.floor(beat / 4) + 1}${beat % 4 ? `, beat ${Math.round((beat % 4 + 1) * 100) / 100}` : ''}`, long = (beats) => (beats % 4 === 0 ? count(beats / 4, 'bar') : count(Math.round(beats * 100) / 100, 'beat'));
+const spot = (at) => { const beat = Math.round(at * 100) / 100; return `bar ${Math.floor(beat / 4) + 1}${beat % 4 ? `, beat ${Math.round((beat % 4 + 1) * 100) / 100}` : ''}`; }, long = (beats) => (beats % 4 === 0 ? count(beats / 4, 'bar') : count(Math.round(beats * 100) / 100, 'beat'));
 
 /** The look of a block: its colours in turns, and stripes or slopes for what the light does. */
 function skin(b, track, ppb) {
@@ -103,7 +103,7 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
   };
   const copy = () => { if (picked.length) { const at = Math.floor(Math.min(...picked.map((b) => b.from)) / 4) * 4; clip.current = picked.map((b) => ({ ...b, by: b.from - at })); say(`${count(picked.length, 'block')} copied`); } };
   const paste = () => { const list = clip.current; if (!list.length) return; const now = beatOf(player.position()), at = now >= start && now < end ? Math.floor(now / 4 + 1e-6) * 4 : start, add = list.map(({ by, ...b }) => ({ ...b, id: newId(), from: at + by, to: Math.min(last, at + by + b.to - b.from) })).filter((b) => b.to > b.from && rows.some((t) => t.id === rowOf(b))); setBlocks((l) => lay(l, add)); setChosen(new Set(add.map((b) => b.id))); };
-  const cut = () => { const at = Math.round(beatOf(player.position()) / step) * step, hit = picked.filter((b) => at > b.from + 1e-6 && at < b.to - 1e-6); if (!hit.length) return say('First click above the rows, where you want to cut', 'bad'); setBlocks((l) => l.flatMap((b) => (hit.includes(b) ? [{ ...b, to: at }, { ...b, id: newId(), from: at, ...(b.src ? { src: { ...b.src, at: b.src.at + at - b.from } } : {}) }] : [b]))); };
+  const cut = () => { const at = Math.round(beatOf(player.position()) / step) * step, hit = picked.filter((b) => at > b.from + 1e-6 && at < b.to - 1e-6); if (!hit.length) return say('First click above the rows, where you want to cut'); setBlocks((l) => l.flatMap((b) => (hit.includes(b) ? [{ ...b, to: at }, { ...b, id: newId(), from: at, ...(b.src ? { src: { ...b.src, at: b.src.at + at - b.from } } : {}) }] : [b]))); };
   useKey((e) => {
     if (typing(e) || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
@@ -123,7 +123,9 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
   });
 
   const clear = (l, id, a, z) => { const gap = { id: 'gap', track: id, from: a, to: z }; return lay(l, [{ ...gap, move: 'on' }, { ...gap, move: 'move' }]).filter((b) => b.id !== 'gap'); };
-  const pour = (every, size) => { const t = plain ? track : everyone, b = fresh(t), add = fill((f, to) => ({ ...b, ...(b.every && every && b.move !== 'swell' ? { every: Math.min(b.every, to - f) } : {}), id: newId(), track: t.id, from: f, to }), part.from, part.to, every || part.to - part.from, size || part.to - part.from); setBlocks((l) => lay(l, add)); setChosen(new Set()); };
+  /** The part without what was drawn there before. What SoundSwitch recorded stays between the new blocks. */
+  const room = (l, id, kind) => [...l.filter((b) => b.move === 'original'), ...lay(l.filter((b) => b.move !== 'original'), [{ id: 'gap', track: id, from: part.from, to: part.to, move: kind }]).filter((b) => b.id !== 'gap')];
+  const pour = (every, size) => { const t = plain ? track : everyone, b = fresh(t), add = fill((f, to) => ({ ...b, ...(b.every && every && b.move !== 'swell' ? { every: Math.min(b.every, to - f) } : {}), id: newId(), track: t.id, from: f, to }), part.from, part.to, every || part.to - part.from, size || part.to - part.from); setBlocks((l) => lay(room(l, t.id, isMove(b) ? 'move' : 'on'), add)); setChosen(new Set()); };
   const short = ['pulse', 'fadein', 'fadeout'].includes(brush.move) ? 1 : 0.5;
   const drawn = [...blocks.map(moved), ...(drag?.kind === 'new' ? [{ ...fresh(drag.track), id: 'new', track: drag.track.id, from: drag.from, to: drag.to }] : [])].filter((b) => b.to > start && b.from < end).sort((a, b) => (b.move === 'original') - (a.move === 'original'));
   const recorded = first?.move === 'original', shown = first ?? (plain ? fresh(track) : null), can = plain ? effectsFor(track, everyone.moves) : [];
@@ -149,7 +151,7 @@ export function Beats({ doc, show, setShow, song, part, tracks, rows: lights, ev
                 {b.move === 'original' && original && <Recording original={original} venue={from.venue} track={t} block={{ ...b, from: a, to: z, src: { ...b.src, at: b.src.at + a - b.from } }} />}{text && size > 24 && <span>{text}</span>}{!event(t) && <><i data-edge="start" /><i data-edge="end" /></>}</button>;
             })}
           </div></div>)}
-        <div className="over"><i className="playhead" ref={line} /></div>
+        <div className="over-grid"><i className="playhead" ref={line} /></div>
         {drag?.kind === 'box' && <i className="marquee" style={{ position: 'fixed', left: area.current.getBoundingClientRect().left + HEAD + (Math.min(drag.at, drag.to) - start) * ppb, width: Math.abs(drag.to - drag.at) * ppb, top: Math.min(drag.y, drag.y2), height: Math.abs(drag.y - drag.y2) }} />}
       </div>
     </div>

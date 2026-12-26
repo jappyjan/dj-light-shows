@@ -12,7 +12,7 @@ function listen(samples, known = null) {
   return new Promise((ok, no) => {
     const done = (e) => { if (e.data.id !== id) return; helper.removeEventListener('message', done); if (e.data.wrong) no(new Error(e.data.wrong)); else ok(e.data); };
     helper.addEventListener('message', done);
-    helper.addEventListener('error', () => no(new Error('The song could not be looked at')), { once: true });
+    helper.addEventListener('error', () => no(new Error('Listening did not work. Open the song again')), { once: true });
     helper.postMessage({ id, samples, rate: RATE, known });
   });
 }
@@ -28,7 +28,7 @@ export function readAudio(file) {
     for (let i = 0; i < mono.length; i++) { const p = Math.floor(i / hop), v = Math.abs(mono[i]); if (v > peaks[p]) peaks[p] = v; if (v > top) top = v; }
     for (let i = 0; i < peaks.length; i++) peaks[i] /= top;
     return { buffer, peaks, step: STEP, ms: buffer.length / RATE * 1000, listen: (known) => listen(mono, known) };
-  })().catch((e) => { loaded.delete(file); throw new Error(e.name === 'EncodingError' ? 'This MP3 cannot be read' : e.message); }));
+  })().catch((e) => { loaded.delete(file); throw new Error(e.name === 'EncodingError' ? 'This MP3 cannot be played. Choose another file' : e.message); }));
   return loaded.get(file);
 }
 
