@@ -17,10 +17,13 @@ export function follow(doc, before, saved) {
       lost += s.blocks.length - blocks.length;
       return blocks.length === s.blocks.length && (!parts || parts.every((p, i) => p === s.parts[i])) ? s : { ...s, blocks, ...(parts ? { parts } : {}) };
     });
-    next = { ...next, shows: shows.every((s, i) => s === doc.shows[i]) ? doc.shows : shows, ...(doc.stages.length ? { stages: fitStages(doc.stages, doc.lights) } : {}) };
+    const same = shows.every((s, i) => s === doc.shows[i]), stages = doc.stages.length ? fitStages(doc.stages, doc.lights) : doc.stages;
+    // When nothing goes along it stays the same object: that is how the window knows that a change was undone completely.
+    if (!same || stages !== doc.stages) next = { ...next, stages, shows: same ? doc.shows : shows };
   }
-  if (doc.shows !== before.shows && saved) {
-    const now = new Set(doc.shows.map((s) => s.song)), removed = next.removed ?? [], back = next.back ?? [], gone = saved.shows.filter((s) => s.song && !isEmpty(s) && !now.has(s.song) && !removed.includes(s.song));
+  // Every time, not only when the shows change: undo goes back to a project that was not saved then and does not know what is there now.
+  if (saved) {
+    const now = new Set(doc.shows.filter((s) => !isEmpty(s)).map((s) => s.song)), removed = next.removed ?? [], back = next.back ?? [], gone = saved.shows.filter((s) => s.song && !isEmpty(s) && !now.has(s.song) && !removed.includes(s.song));
     const ours = gone.filter((s) => !s.from).map((s) => s.song), theirs = gone.filter((s) => s.from && !back.some((f) => f.guid === s.from.guid)).map((s) => s.from);
     if (ours.length) next = { ...next, removed: [...removed, ...ours] };
     if (theirs.length) next = { ...next, back: [...back, ...theirs] };

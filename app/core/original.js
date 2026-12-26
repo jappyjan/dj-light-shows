@@ -102,7 +102,7 @@ function extraParts(show, venue, t) {
     const list = t.kind === 'cue' ? show.cues : r?.positions?.at ?? [], names = new Map((t.kind === 'cue' ? show.cuePresets : r?.positions?.presets ?? []).map((p) => [p.index, p.guid])), times = [...new Set(list.map((x) => x.t))].sort((a, b) => a - b);
     times.forEach((at, i) => {
       const ids = list.filter((x) => x.t === at).map((x) => names.get(x.index)), from = beat(at), to = Math.min(from + 0.5, last, i + 1 < times.length ? beat(times[i + 1]) : last);
-      if (to - from > 0.01 && ids.every(Boolean)) out.push({ a: at, z: at, block: { id: `${t.id}@${at}`, track: t.id, from, to, ...(t.kind === 'cue' ? { cue: ids } : { position: ids.at(-1) }) } });
+      if (to - from > 0.01 && ids.every(Boolean)) out.push({ a: at, z: at, block: { id: `${t.id}@${at}`, track: t.id, from, to, ...(t.kind === 'cue' ? { cue: ids, was: { from, cue: ids } } : { position: ids.at(-1) }) } });
     });
   } else if (t.kind === 'position') {
     const at = r?.positions?.at ?? [], names = new Map((r?.positions?.presets ?? []).map((p) => [p.index, p.guid]));

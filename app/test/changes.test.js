@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { framesOf } from '../../poc/src/tag.js';
 import { canUndo, follow } from '../core/changes.js';
 import { problems } from '../core/lights.js';
-import { compile, retime, starts } from '../core/looks.js';
+import { compile, moveEdge, retime, starts } from '../core/looks.js';
 import { forStick, readTags } from '../core/mp3.js';
 import { applyBlocks, lookAt, partsOf } from '../core/original.js';
 import { newProject, previewShow } from '../core/project.js';
@@ -86,3 +86,15 @@ test('tags with sizes the way iTunes writes them keep their picture, and a damag
   assert.ok(framesOf(tag, 4).ok); assert.equal(framesOf(tag, 4).list.filter((f) => f.name === 'APIC').length, 1);
   const broken = Buffer.concat([title, picture.subarray(0, 50)]); assert.throws(() => forStick(Buffer.concat([Buffer.from('ID3\x04\x00\x00', 'latin1'), size7(broken.length), broken, sound]), { title: 'Song', artist: 'A' }), /damaged tag/);
 });
+
+test('a change that is undone leaves the very same project', () => {
+  const lights = demoLights(), doc = { lights, stages: [defaultStage(lights)], removed: [], back: [], shows: [show('a', 'A')] }, other = { ...doc, lights: lights.map((l) => ({ ...l })) };
+  assert.equal(follow(doc, other, doc).doc, doc);
+});
+
+test('what SoundSwitch recorded is only named when it was moved or changed', () => {
+  const lights = demoLights(), tracks = tracksOf(lights), haze = tracks.find((t) => t.risky), b = { id: 'cues@0', track: 'cues', from: 2, to: 3, cue: ['c'], was: { from: 2, cue: ['c'] } }, cues = [{ id: 'c', sets: [haze.id] }, { id: 'd', sets: [haze.id] }], go = (more) => starts({ blocks: [{ ...b, ...more }] }, tracks, cues).length;
+  assert.deepEqual([go({}), go({ from: 4 }), go({ cue: ['d'] }), go({ was: undefined })], [0, 1, 1, 1]);
+});
+
+test('borders of parts are always on a beat', () => assert.deepEqual(moveEdge([{ id: 'a', from: 0, to: 8 }, { id: 'b', from: 8, to: 300.37 }], 0, 400).map((p) => [p.from, p.to]), [[0, 299], [299, 300.37]]));

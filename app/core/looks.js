@@ -149,12 +149,12 @@ export function compile(show, tracks, last, centre = null) {
 export const isEmpty = (show) => !show.from && !show.blocks.length && !(show.parts ?? []).some((p) => p.look || Object.keys(p.own ?? {}).length);
 /**
  * Hazers, smoke machines, lasers and relays that this show starts, by name. `cues` are the saved switches, with what each of them sets. What
- * SoundSwitch recorded only counts where it was moved to another time.
+ * SoundSwitch recorded only counts where it was moved to another time or changed.
  */
 export function starts(show, tracks, cues = []) {
   const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t.of ?? t.name])), sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
   const ids = [
-    ...show.blocks.flatMap((b) => (b.cue ? b.cue.flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
+    ...show.blocks.flatMap((b) => (b.cue ? (b.was && b.was.from === b.from && String(b.was.cue) === String(b.cue) ? [] : b.cue).flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
     ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([, b]) => b.move !== 'off').map(([k]) => k)),
   ];
   return [...new Set(ids.filter((id) => risky.has(id)).map((id) => risky.get(id)))];
@@ -197,7 +197,7 @@ const single = (b) => b.move === 'pulse';
 // --- Changing parts -----------------------------------------------------------------------------------------------------------
 
 /** Moves the border between part `i` and the next one. */
-export const moveEdge = (parts, i, beat, min = 1) => { const a = parts[i], b = parts[i + 1]; if (!b) return parts; const at = Math.max(a.from + min, Math.min(b.to - min, beat)); return parts.map((p) => (p === a ? { ...p, to: at } : p === b ? { ...p, from: at } : p)); };
+export const moveEdge = (parts, i, beat, min = 1) => { const a = parts[i], b = parts[i + 1]; if (!b) return parts; const at = Math.max(a.from + min, Math.min(Math.floor(b.to - min), beat)); return parts.map((p) => (p === a ? { ...p, to: at } : p === b ? { ...p, from: at } : p)); };
 export const splitPart = (parts, id, beat, newId) => parts.flatMap((p) => (p.id === id && beat > p.from + 1e-6 && beat < p.to - 1e-6 ? [{ ...p, to: beat }, { ...p, id: newId, from: beat }] : [p]));
 export const joinPart = (parts, id) => { const i = parts.findIndex((p) => p.id === id), next = parts[i + 1]; return i < 0 || !next ? parts : parts.flatMap((p) => (p === next ? [] : p.id === id ? [{ ...p, to: next.to }] : [p])); };
 /**
