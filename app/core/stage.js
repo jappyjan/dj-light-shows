@@ -27,9 +27,9 @@ export const newItem = (kind, id, at = {}) => { const { name, carries, ...k } = 
 
 /** Where lights are fixed to something: from one end to the other, in metres. Null when it carries nothing. */
 export function rail(i) {
-  const c = Math.cos(i.turn * DEG), s = Math.sin(i.turn * DEG), lc = Math.cos(i.lean * DEG), ls = Math.sin(i.lean * DEG), along = (half, y) => [{ x: i.x - half * c * lc, y: y - half * ls, z: i.z - half * s * lc }, { x: i.x + half * c * lc, y: y + half * ls, z: i.z + half * s * lc }];
+  const c = Math.cos(i.turn * DEG), s = Math.sin(i.turn * DEG), lc = Math.cos(i.lean * DEG), ls = Math.sin(i.lean * DEG), along = (half, y, x = i.x) => [{ x: x - half * c * lc, y: y - half * ls, z: i.z + half * s * lc }, { x: x + half * c * lc, y: y + half * ls, z: i.z - half * s * lc }];
   if (i.kind === 'truss') return along(i.w / 2, i.y);
-  if (i.kind === 'tbar') return along(i.w / 2, i.y + i.h);
+  if (i.kind === 'tbar') return along(i.w / 2, i.y + i.h * lc, i.x - i.h * ls); // it leans around its foot
   if (i.kind === 'tower') return [{ x: i.x, y: i.y, z: i.z }, { x: i.x + i.h * ls, y: i.y + i.h * lc, z: i.z }];
   if (i.kind === 'stand') return [{ x: i.x, y: i.y + i.h, z: i.z }, { x: i.x, y: i.y + i.h, z: i.z }];
   return null;
@@ -40,6 +40,26 @@ export function spot(stage, place) {
   if (!r) return { x: place.x, y: place.y, z: place.z };
   const [a, b] = r, s = place.on.s;
   return { x: tidy(a.x + (b.x - a.x) * s), y: tidy(a.y + (b.y - a.y) * s), z: tidy(a.z + (b.z - a.z) * s) };
+}
+/** How far the upper end of something that leans is from its foot, seen from above: along its own two directions, the second one to the front. */
+export function overhang(i) {
+  const x = i.kind === 'tbar' ? -i.h * Math.sin(i.lean * DEG) : i.kind === 'tower' ? i.h * Math.sin(i.lean * DEG) : 0;
+  return [x * Math.cos(i.turn * DEG), -x * Math.sin(i.turn * DEG)];
+}
+/** How something is seen: turned by `angle` degrees (clockwise), and `part` of its width plus `side`, the part of its depth that shows. */
+export function seen(i, top) {
+  const c = Math.cos(i.turn * DEG), flat = Math.max(0.05, Math.abs(Math.cos(i.lean * DEG)));
+  if (top) return { angle: i.turn, part: i.kind === 'truss' || i.kind === 'tbar' ? flat : 1, side: 0 };
+  const thin = !['tower', 'stand', 'crowd'].includes(i.kind), part = thin ? Math.abs(c) : 1, side = thin ? i.d * Math.abs(Math.sin(i.turn * DEG)) : 0;
+  if (i.kind === 'truss') { const dx = part * Math.cos(i.lean * DEG), dy = (c < 0 ? -1 : 1) * Math.sin(i.lean * DEG); return { angle: -Math.atan2(dy, dx) / DEG, part: Math.hypot(dx, dy), side }; }
+  return { angle: i.kind === 'tower' ? i.lean : ['tbar', 'box'].includes(i.kind) ? -i.lean : 0, part, side };
+}
+/** The size or lean something gets when its grip is pulled to (dx, dy) from where it stands, in metres as seen in one view. */
+export function pulled(i, what, dx, dy, top) {
+  const { angle, part, side } = seen(i, top), r = -angle * DEG, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r);
+  if (what === 'lean') { const c = Math.cos(i.turn * DEG), a = -Math.atan2(dx, dy); return Math.atan2((c < 0 ? -1 : 1) * Math.sin(a), Math.cos(a) / Math.max(0.05, Math.abs(c))) / DEG; }
+  if (what === 'w') return Math.max(0.1, (Math.abs(x - (top && i.kind === 'tbar' ? overhang(i)[0] : 0)) * 2 - side) / Math.max(0.1, part));
+  return what === 'd' ? Math.abs(y) * 2 : Math.max(0.1, y);
 }
 /** The nearest thing a light could be fixed to, as { item, s }, or null. `view` is "front" or "top": what the person cannot see does not count. */
 export function nearest(stage, p, view = 'front', reach = 0.35) {
@@ -120,14 +140,15 @@ export function fitStages(stages, lights) {
 
 /** Lights that are fixed to something are always where it is. */
 export const settle = (stage) => ({ ...stage, places: Object.fromEntries(Object.entries(stage.places).map(([id, p]) => [id, p.on ? { ...p, ...spot(stage, p) } : p])) });
-/** Moves items and lights by the same distance, in metres. A light that hangs on something that moves too goes along anyway. */
+/** Moves items and lights by the same distance, in metres. A light that hangs on something that moves too goes along anyway.
+ * With `attach` "keep", only lights that are fixed already are fixed again. */
 export function moveBy(stage, ids, d, { snap = 0, view = 'front', attach = true } = {}) {
   const chosen = new Set(ids.map(String)), step = (v) => (snap ? tidy(round(v, snap)) : tidy(v)), items = stage.items.map((i) => (chosen.has(String(i.id)) ? { ...i, x: step(i.x + (d.x ?? 0)), y: Math.max(0, step(i.y + (d.y ?? 0))), z: step(i.z + (d.z ?? 0)) } : i)), next = { ...stage, items }, places = { ...stage.places };
   for (const [id, p] of Object.entries(places)) {
     if (p.on && chosen.has(String(p.on.item))) continue;
     if (!chosen.has(`light ${id}`)) continue;
-    const at = { x: step(p.x + (d.x ?? 0)), y: Math.max(0, step(p.y + (d.y ?? 0))), z: step(p.z + (d.z ?? 0)) }, on = attach ? nearest(next, at, view) : null;
-    places[id] = on ? { ...p, ...at, on } : { ...p, ...at, on: null };
+    const at = { x: step(p.x + (d.x ?? 0)), y: Math.max(0, step(p.y + (d.y ?? 0))), z: step(p.z + (d.z ?? 0)) }, on = attach && (attach !== 'keep' || p.on) ? nearest(next, at, view) : null;
+    places[id] = on ? { ...p, ...at, on, ...(on.item === p.on?.item ? {} : { hang: next.items.find((i) => i.id === on.item).kind !== 'stand' }) } : { ...p, ...at, on: null };
   }
   return settle({ ...next, places });
 }
@@ -150,4 +171,16 @@ export function beam(place, state, view) {
   const up = place.hang ? 0 : 180;
   // Left and right are seen from the front, up and down make the beam shorter or longer.
   return { angle: up + (place.lean ?? 0) + (moves ? pan * 150 * (place.hang ? -1 : 1) : 0), length: moves ? 0.65 + 0.7 * clamp(0.5 + tilt, 0, 1) : 1 };
+}
+
+export const still = () => ({ top: 0, low: true, min: 0, high: 0, rise: -1e9, before: -2e9 });
+/**
+ * Does a light go on and off so quickly that it is a strobe? `m` starts as still() and remembers what the light did, `now` is how bright it is
+ * at `t` ms. A flash counts once, when the light gets brighter again after it was at less than half.
+ */
+export function flickers(m, now, t) {
+  if (!m.low && now < m.top * 0.5) { m.low = true; m.min = now; }
+  if (m.low) { m.min = Math.min(m.min, now); if (now > m.min + 0.15) { m.low = false; m.top = 0; m.before = m.rise; m.rise = t; } }
+  m.top = Math.max(m.top, now); m.high = Math.max(now, m.high * 0.98);
+  return m.rise - m.before < 350 && t - m.rise < 400;
 }

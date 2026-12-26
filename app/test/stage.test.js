@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clashes, freeChannels, howMany, newNames } from '../core/copies.js';
 import { problems } from '../core/lights.js';
-import { beam, copyItems, defaultStage, detach, fitStages, freePlaces, KINDS, moveBy, nearest, newItem, pictureKind, removeItems, setItem, setPlace, spot, spread, widthOf } from '../core/stage.js';
+import { beam, copyItems, defaultStage, detach, fitStages, flickers, freePlaces, KINDS, moveBy, nearest, newItem, overhang, pictureKind, pulled, rail, removeItems, seen, setItem, setPlace, spot, spread, still, widthOf } from '../core/stage.js';
 import { demoLights, light, partyBar } from './demo.js';
 
 const par = (id, address) => light(id, `Par ${id}`, address, ['brightness', 'red', 'green', 'blue']), near = (a, b) => Object.keys(b).forEach((k) => assert.ok(Math.abs(a[k] - b[k]) < 0.002, `${k}: ${a[k]} and ${b[k]}`));
@@ -51,9 +51,35 @@ test('lights hold on to a truss, stand or T-bar and go along with it', () => {
   const s = moveBy(base, ['light 1'], { x: 1, y: 3 }); near(moveBy(s, ['truss', 'light 1'], { x: 1 }).places[1], { x: 2 });
   // A taller stand lifts the light, a longer truss spreads them, a turned one takes them along.
   near(setItem(moveBy(base, ['light 1'], { x: 5, y: 2 }), 'stand', { h: 2.6 }).places[1], { y: 2.6 });
-  near(setItem(s, 'truss', { w: 8 }).places[1], { x: 2 }); near(setItem(s, 'truss', { turn: 90 }).places[1], { x: 0, z: 3.5 });
+  near(setItem(s, 'truss', { w: 8 }).places[1], { x: 2 }); near(setItem(s, 'truss', { turn: 90 }).places[1], { x: 0, z: 1.5 });
+  // A turned truss is drawn clockwise, seen from above: its right end comes to the front. A stand leans around its foot, the bar with it.
+  near(rail({ ...newItem('truss', 't', { x: 0, z: 2, w: 4 }), turn: 30 })[1], { x: 1.732, z: 1 });
+  near(rail({ ...newItem('tbar', 't', { x: 1, h: 2, w: 2 }), lean: 90 })[1], { x: -1, y: 1 });
   assert.equal(nearest(base, { x: 0, z: 2.5 }, 'top').item, 'truss'); assert.equal(nearest(base, { x: 0, y: 1, z: 2.5 }, 'front'), null);
   assert.equal(moveBy(base, ['light 1'], { x: 1, y: 3 }, { attach: false }).places[1].on, null);
+  // The arrow keys keep a light on its truss, but do not catch one that only stands near it.
+  assert.equal(moveBy(s, ['light 1'], { x: 0.1 }, { attach: 'keep' }).places[1].on.item, 'truss');
+  assert.equal(moveBy(base, ['light 1'], { x: 0.1, z: 2.4 }, { view: 'top', attach: 'keep' }).places[1].on, null);
+});
+
+test('things are drawn where their lights are, and their grips follow the mouse', () => {
+  for (const turn of [0, 30, 60, 120, 200]) for (const lean of [0, 20, -35]) for (const kind of ['truss', 'tbar', 'tower', 'box']) {
+    const i = { ...newItem(kind, 'i', { x: 0, y: 0, z: 0, w: 2, h: 2, d: 0.4 }), turn, lean }, about = `${kind} ${turn} ${lean}`, r = rail(i);
+    if (kind === 'truss') { const v = seen(i), a = v.angle * Math.PI / 180, half = v.part * 1, end = r[turn > 90 && turn < 270 ? 0 : 1]; near({ x: half * Math.cos(a), y: -half * Math.sin(a) }, { x: end.x, y: end.y }); }
+    if (kind === 'tbar' || kind === 'tower') { const [u, v] = overhang(i), t = turn * Math.PI / 180, mid = kind === 'tbar' ? (r[0].x + r[1].x) / 2 : r[1].x; near({ x: u * Math.cos(t) - v * Math.sin(t), y: u * Math.sin(t) + v * Math.cos(t) }, { x: mid, y: 0 }); }
+    // A grip that is pulled to where it is already changes nothing.
+    const { angle, part, side } = seen(i), a = angle * Math.PI / 180, half = (part * i.w + side) / 2, up = kind === 'truss' ? 0 : i.h;
+    if (kind !== 'tower') assert.ok(Math.abs(pulled(i, 'w', half * Math.cos(a) + up * Math.sin(a), -half * Math.sin(a) + up * Math.cos(a)) - i.w) < 0.01, `width of ${about}`);
+    if (kind !== 'truss') assert.ok(Math.abs(pulled(i, 'h', i.h * Math.sin(a), i.h * Math.cos(a)) - i.h) < 0.01, `height of ${about}`);
+    else assert.ok(Math.abs(pulled(i, 'lean', Math.sin(a), Math.cos(a)) - lean) < 0.01, `lean of ${about}`);
+  }
+});
+
+test('with less movement wanted a strobe is held, but a flash on every beat is not', () => {
+  const held = (every, level) => { const m = still(); let n = 0, all = 0; for (let t = 0; t < 6000; t += 16) { const on = flickers(m, level((t % every) / every), t); if (t > 1000) { all++; n += on; } } return n / all; };
+  const fades = (x) => Math.max(0, 1 - x * 1.4), hard = (x) => (x < 0.5 ? 1 : 0);
+  assert.equal(held(476, fades), 0); assert.equal(held(476, hard), 0); assert.equal(held(1000, fades), 0);
+  assert.ok(held(120, hard) > 0.9); assert.ok(held(120, fades) > 0.9); assert.ok(held(238, fades) > 0.8);
 });
 
 test('every light is on every stage, and nowhere on top of another', () => {
