@@ -12,7 +12,7 @@
     "postinstall": "node node_modules/electron/install.js",
     "build": "node build.js",
     "start": "node build.js && electron .",
-    "test": "node --test test/*.test.js",
+    "test": "node --test --test-timeout=60000 test/*.test.js",
     "walk": "node build.js && (node test/walk.js scratch & one=$!; node test/walk.js opened; two=$?; wait $one && exit $two)",
     "package": "node build.js && electron-packager . \"DJ Light Shows\" --platform=darwin --out=out --overwrite --extend-info=info.plist --ignore='^/(core|main|ui|test|tools|out|prototype|node_modules|build.js|info.plist)($|/)' --prune=true"
   },
