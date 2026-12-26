@@ -12,7 +12,8 @@ SoundSwitch/<name>.ssproj/
   {ID}.ssfile                          the show of one song
   SSAutoLoop<n>.ssfile                 patterns for songs without a show, same format
   {ID}.ssa                             encrypted song analysis. Not needed and never touched
-  SoundSwitchAutoLoops.bin, …Ex.bin, recordable/, automation_presets/     not used by us
+  SoundSwitchAutoLoops.bin, …Ex.bin    the list of those patterns: 4 banks of 32
+  recordable/, automation_presets/     buttons and MIDI. Not written by us
 Engine Library/                        Denon's own music library. It does not mention the shows
 ```
 
@@ -32,6 +33,15 @@ The exact layout is [`poc/src/script.js`](../poc/src/script.js), one grammar for
 - Brightness is a list of points in milliseconds with straight lines in between. A sudden change is two points 1 ms apart.
 - Colour is a list of blocks: `AARRGGBB`, and a second value `AAWWUU00` for amber, white and UV. UV alone is `00000000` and `0000FF00`.
 - Lights without a brightness channel can still be switched by the brightness points. Confirmed with a UV lamp.
+- Brightness and positions of a row only count inside its "active" stretches and position stretches. Colour, strobe and movement count wherever
+  the row has a block. Where a row has nothing, its group counts, then Main.
+- Positions are in the setup. A show has a list of their IDs, each with a number, and points in time with such a number. On Main a position
+  counts until the next one.
+- A movement is a block with a kind (0 to 9: circle, left-right, up-down, wide and tall oval, lying and standing eight, square, wide and tall
+  triple eight), speed and size from 0 to 1 at its start and end, and a flag for the other way round. A file with movements has a table of them
+  at the end, then `FFFFFFFF` and the name of the venue.
+- Strobe is a block with a speed in percent at its start and end.
+- A saved switch (*attribute cue*) stays in force until another one sets the same thing.
 - Sections without content are written as empty, never left out. This holds for every row in the real project.
 - Version 12 works on the Denon. Version 13 exists too.
 
@@ -42,7 +52,18 @@ length, key and beat grid. See [`poc/src/song-list.js`](../poc/src/song-list.js)
 
 ## Light setup (`SoundSwitchVenues.bin`)
 
-We can read lights, their channels, positions and looks. Writing a complete setup is not proven. Universe and address are counted from 0.
+The exact layout is [`app/core/setup-format.js`](../app/core/setup-format.js), again one grammar for reading and writing. Two real setups
+(versions 10 and 11) come back byte for byte. That a Denon accepts a setup made from nothing is **not proven yet**.
+
+- A *venue* has *profiles* (what a kind of light can do, per mode and part), *lights* (a profile, a mode and an address), and *tracks*, the
+  rows that shows refer to. Addresses are counted from 0. Row 2 is Main, lights start at 3.
+- Every part of a light has a brightness and a strobe value, also when it has no channel for it.
+- Channels have a type number: 1 brightness, 14 to 16 red, green and blue, 41 strobe, 87 white, 105 amber, 106 UV. Relays, hazers and lasers
+  have none of their own and use the general numbers 82 to 85, so only their names tell what they are.
+- Relays are switched by *attribute cues*, which are in the setup. A show names a cue by its place in the list and the time.
+- What others call the universe of a light is the number of its mode. Where the universe is stored is unknown.
+- Some fields hold leftover memory. They differ between lights that are the same, so they seem not to matter.
+- Shows and looks may refer to lights that are gone. That is normal in real projects.
 
 ## On the Denon
 
