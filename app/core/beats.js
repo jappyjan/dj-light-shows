@@ -1,5 +1,5 @@
 // Finds tempo and first beat of a song. Made for dance music with one steady tempo; anything else can be corrected by hand.
-const RATE = 500; // steps per second of the loudness curve
+const RATE = 500, REACH = 12; // steps per second of the loudness curve, and how many of them it looks to each side
 
 /** How much louder the song gets at every moment, mostly in the bass, where the kick drum is. */
 function attacks(samples, rate) {
@@ -12,12 +12,13 @@ function attacks(samples, rate) {
     power[i] = (bass * 4 + all * 0.3) / count;
     mean += power[i] / n;
   }
-  // A bass note goes up and down itself, so the loudness is taken over 14 ms. What is far below the average does not count.
+  // A bass note goes up and down itself, and notes that sound together beat against each other. So the loudness is taken over 50 ms, most of
+  // it from the middle. What is well below the average does not count: only a real hit stands out, not a ripple in a quiet part.
   let before = null;
   for (let i = 0; i < n; i++) {
     let s = 0;
-    for (let j = i - 3; j <= i + 3; j++) s += power[Math.min(n - 1, Math.max(0, j))];
-    const loud = Math.log10(mean * 0.05 + s / 7 + 1e-9);
+    for (let j = -REACH; j <= REACH; j++) s += power[Math.min(n - 1, Math.max(0, i + j))] * (REACH + 1 - Math.abs(j));
+    const loud = Math.log10(mean * 0.5 + s / (REACH + 1) ** 2 + 1e-9);
     out[i] = Math.max(0, loud - (before ?? loud));
     before = loud;
   }
@@ -44,12 +45,13 @@ export function findBeat(samples, rate) {
   mean /= env.length;
   if (mean < 1e-6) return null;
   const flat = env.map((v) => v - mean), corr = (lag) => { let s = 0; for (let i = lag; i < flat.length; i += 2) s += flat[i] * flat[i - lag]; return s / (flat.length - lag); };
-  let best = { score: -Infinity, bpm: 120 };
-  for (let lag = Math.floor(RATE * 60 / 185); lag <= RATE * 60 / 70; lag++) {
-    const bpm = 60 * RATE / lag, score = (corr(lag) + 0.5 * corr(lag * 2) + 0.5 * corr(lag * 4)) * Math.exp(-0.5 * (Math.log2(bpm / 125) / 0.7) ** 2);
-    if (score > best.score) best = { score, bpm };
-  }
-  let bpm = best.bpm, top = -Infinity;
+  const likely = (bpm) => Math.exp(-0.5 * (Math.log2(bpm / 125) / 0.7) ** 2), lags = [];
+  for (let lag = Math.floor(RATE * 60 / 185); lag <= RATE * 60 / 70; lag++) { const bpm = 60 * RATE / lag; lags.push({ bpm, score: (corr(lag) + 0.5 * corr(lag * 2) + 0.5 * corr(lag * 4)) * likely(bpm) }); }
+  // The best few that are not next to each other. Which of them the whole song really follows decides.
+  const few = [];
+  for (const l of lags.sort((a, b) => b.score - a.score)) { if (few.length === 5) break; if (few.every((f) => Math.abs(f.bpm - l.bpm) > 3)) few.push(l); }
+  let bpm = few[0].bpm, top = -Infinity;
+  for (const f of few) for (let x = f.bpm - 1.2; x <= f.bpm + 1.2; x += 0.04) { const s = strength(env, x) * likely(x); if (s > top) { top = s; bpm = x; } }
   for (const [reach, step] of [[1.2, 0.04], [0.06, 0.004]]) {
     const mid = bpm; top = -Infinity;
     for (let x = mid - reach; x <= mid + reach; x += step) { const s = strength(env, x); if (s > top) { top = s; bpm = x; } }
@@ -62,8 +64,8 @@ export function findBeat(samples, rate) {
   for (let i = 0; i < env.length; i++) fold[Math.floor((i % period) / period * bins) % bins] += env[i];
   let peak = 0;
   for (let i = 1; i < bins; i++) if (fold[i] > fold[peak]) peak = i;
-  let from = peak; // the start of the rise, not its middle. Then 3 steps on, because the loudness looks that far ahead
+  let from = peak; // the start of the rise, not its middle. Then a bit on, because the loudness looks ahead
   while (peak - from < 20 && fold[(from - 1 + bins) % bins] > fold[peak] * 0.5) from--;
-  const middle = (from + peak) / 2 + 3, first = ((middle + bins) % bins) / bins * period / RATE * 1000;
+  const middle = (from + peak) / 2 + 7, first = ((middle + bins) % bins) / bins * period / RATE * 1000;
   return { bpm: Math.round(bpm * 1000) / 1000, first: Math.max(1, Math.round(first)) };
 }

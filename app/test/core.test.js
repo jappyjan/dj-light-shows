@@ -16,7 +16,7 @@ import { applyLights, describe, describePositions, emptySetup } from '../core/se
 import { readSetup, writeSetup } from '../core/setup-format.js';
 import { lightKeys, tracksOf } from '../core/timeline.js';
 import { testProject } from '../tools/make-test-stick.js';
-import { demoLights, demoProject, light } from './demo.js';
+import { demoLights, demoProject, light, madeUpSong } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-test-')), at = (n) => path.join(work, n);
 process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
@@ -162,6 +162,7 @@ test('songs keep the ID they have, and get safe file names', () => {
   assert.deepEqual(readTags(tagged.data), { title: 'One', artist: 'Demo Band', id: tagged.guid });
   assert.ok(forStick(tagged.data, { title: 'Other', artist: 'x' }).data.equals(tagged.data));
   assert.equal(fileName('../AC/DC: "Live"?'), '-AC-DC- -Live--.mp3');
+  assert.equal(fileName(`${'a'.repeat(119)}🎧`), `${'a'.repeat(119)}.mp3`); // never half of a sign
 });
 
 test('finds tempo and first beat', () => {
@@ -170,6 +171,11 @@ test('finds tempo and first beat', () => {
     for (let i = 0; i < x.length; i++) { const t = i / rate - first / 1000, b = ((t % (60 / bpm)) + 60 / bpm) % (60 / bpm); x[i] = t < 0 ? 0 : 0.8 * Math.sin(2 * Math.PI * 60 * b) * Math.exp(-b * 12) + 0.05 * Math.sin(2 * Math.PI * 440 * t); }
     const r = findBeat(x, rate);
     assert.ok(Math.abs(r.bpm - bpm) < 0.02 && Math.abs(r.first - first) < 10, `${bpm} at ${first}: ${JSON.stringify(r)}`);
+  }
+  // Quiet parts with chords must not hide the beat of the loud ones.
+  for (const bpm of [100, 126, 128, 160]) for (const parts of [[['intro', 8], ['drop', 16], ['break', 16], ['drop', 8]], [['intro', 16], ['break', 24], ['drop', 8], ['break', 16]]]) {
+    const r = findBeat(madeUpSong(parts, { rate: 44100, bpm, first: 200 }), 44100), beat = 60000 / bpm, off = (((r.first - 200) % beat) + beat * 1.5) % beat - beat / 2;
+    assert.ok(Math.abs(r.bpm - bpm) < 0.02 && Math.abs(off) < 12, `${bpm}: ${JSON.stringify(r)}`);
   }
   assert.equal(findBeat(new Float32Array(44100 * 20), 44100), null);
 });
