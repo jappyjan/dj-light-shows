@@ -34,7 +34,8 @@ npm start
    ![A look for every part](../docs/pictures/look.png)
 
    Under "Beats", draw effects for all lights or for one light, on whole, half or quarter beats, and repeat them. The picture on top is made
-   from what will really be saved. Shows from SoundSwitch open in the same grid. Tempo, first beat, positions and relays are under "Details".
+   from what will really be saved. Shows from SoundSwitch open in the same grid. Tempo, first beat and the music file are under
+   "Details", relays and hazers have rows of their own, and positions are on the stage.
 
    ![Effects on beats](../docs/pictures/show.png)
 
@@ -47,10 +48,12 @@ npm start
 
 **Save** (Cmd+S) writes into the opened location, and only the files that changed. Before that the app copies what it replaces to
 `~/Library/Application Support/DJ Light Shows/backups/` on the Mac. It keeps the first backup of every project for good, and the latest 20.
-"Restore a backup" in the menu puts one back, byte for byte.
+"Restore a backup" in the menu puts one back, byte for byte. A song
+that was moved or exchanged since stays as it is, and the app says which one.
 
 - Work that is not saved yet stays in the app, also after a crash or without the stick.
 - If something goes wrong halfway, everything is put back. If the app is stopped halfway, this happens when the project is opened again.
+  When somebody changed the project before that, it stays as it is, and the backup from before is there.
 - If another program changed the project in the meantime, the app asks before it writes.
 - A song in the location gets its ID in its tag, and the sound stays the same. A song from elsewhere is copied into the location.
 - Stages, parts, looks and beat effects go into `<project name>.djlights/`, beside the project and never inside it.
@@ -98,6 +101,7 @@ Electron, because the code of the proof of concept in [`poc/`](../poc/) runs in 
 |---|---|
 | `core/` | Everything about files and shows, without a window. `project.js` is the way in |
 | `core/location.js`, `saving.js` | Finds projects, saves with backups, puts them back |
+| `core/changes.js` | What goes along with a change, and what undo can do after a save |
 | `core/library.js`, `structure.js` | The song list, and the parts of a song |
 | `core/stage.js`, `picture.js`, `dmx.js`, `artnet.js` | The stage, and what light data means on it |
 | `main/` | Opens and saves files, listens to the player |

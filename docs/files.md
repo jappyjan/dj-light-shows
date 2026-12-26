@@ -27,6 +27,9 @@ SoundSwitch has no place for stages, parts, looks and beat effects. The app keep
 inside it. `project.json` has a version number and the ID of the project, so the two still belong together after a new name. Without the folder
 the shows play just the same, and the app shows them as blocks. That SoundSwitch and the Denon do not mind the folder is **not proven yet**.
 
+While the app saves there is a small file `.djlights-saving` at the top of the location. It has the number of that save. When a save is cut off it
+stays, and tells the app which backup belongs to it, also when the stick comes back under another name. The app takes it away itself.
+
 Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.
 
 ## How a song finds its show
