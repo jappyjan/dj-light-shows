@@ -10,6 +10,23 @@ export function songId(mp3) {
 const size7 = (n) => Buffer.from([n >> 21 & 127, n >> 14 & 127, n >> 7 & 127, n & 127]);
 const from7 = (b, at) => (b[at] << 21) | (b[at + 1] << 14) | (b[at + 2] << 7) | b[at + 3];
 
+/**
+ * The pieces of a tag, as { list: [{ name, body }], used, ok }. `used` is how much of it they fill, the rest is empty. Some programs (old iTunes)
+ * write the sizes in a newer tag the old way, which would end in the middle of a picture. `ok` is false when neither way fits.
+ */
+export function framesOf(known, version) {
+  const walk = (size) => {
+    const list = [];
+    let used = 0;
+    while (used + 10 <= known.length && known[used]) { const n = size(used + 4); list.push({ name: known.toString('latin1', used, used + 4), body: known.subarray(used + 10, used + 10 + n) }); used += 10 + n; }
+    return { list, used, ok: used <= known.length && list.every((f) => /^[ -~]{4}$/.test(f.name)) && (known.length - used < 10 || known.subarray(used).every((b) => !b)) };
+  };
+  const plain = (at) => known.readUInt32BE(at), first = walk(version === 4 ? (at) => from7(known, at) : plain);
+  if (first.ok || version !== 4) return first;
+  const second = walk(plain);
+  return second.ok ? second : first;
+}
+
 function frame(id, text, version) {
   const body = Buffer.concat([Buffer.from([1]), ...text.map((t, i) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(t + (i < text.length - 1 ? '\0' : ''), 'utf16le')]))]);
   const head = Buffer.alloc(10);
@@ -29,7 +46,7 @@ export function tagSong(mp3, guid, names) {
   const version = mp3[3], end = 10 + from7(mp3, 6), known = mp3.subarray(10, end);
   if ((version !== 3 && version !== 4) || mp3[5]) throw new Error('This MP3 has a kind of tag that is not supported yet');
   if (known.includes('SOUNDSWITCH_ID') || known.includes(Buffer.from('SOUNDSWITCH_ID', 'utf16le'))) throw new Error('This song already has a SoundSwitch ID');
-  let used = 0;
-  while (used + 10 <= known.length && known[used]) used += 10 + (version === 4 ? from7(known, used + 4) : known.readUInt32BE(used + 4));
+  const { used, ok } = framesOf(known, version);
+  if (!ok) throw new Error('This MP3 has a damaged tag, so it is left as it is');
   return Buffer.concat([wrap(version, Buffer.concat([known.subarray(0, used), id(version)])), mp3.subarray(end)]);
 }
