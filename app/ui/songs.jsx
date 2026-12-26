@@ -49,7 +49,7 @@ function Search({ base, take, have }) {
   </>;
 }
 
-function Song({ doc, change, attempt, song, sound, waiting, player, playing, go }) {
+function Song({ doc, change, attempt, song, sound, waiting, player, playing, go, openOriginal }) {
   const [zoom, setZoom] = useState(0.12), [click, setClick] = useState(false), box = useRef(null), head = useRef(null), clock = useRef(null), view = useView(box);
   const show = doc.shows.find((s) => s.song === song.guid), beat = 60000 / song.bpm, wide = song.ms * zoom;
   const update = (more, merge) => change((d) => ({ ...d, songs: d.songs.map((s) => (s.guid === song.guid ? { ...s, ...more } : s)) }), merge && `${song.guid} ${merge}`);
@@ -75,12 +75,13 @@ function Song({ doc, change, attempt, song, sound, waiting, player, playing, go 
     {song.tagged || locked ? <p className="soft">{song.artist} · {time(song.ms)}</p> : <div className="row"><TextField label="Title" value={song.title} onChange={(title) => update({ title }, 'title')} className="wide" /><TextField label="Artist" value={song.artist} onChange={(artist) => update({ artist }, 'artist')} className="wide" /><div className="field"><span>Length</span><output>{time(song.ms)}</output></div></div>}
 
     <section className="panel"><h3>Light show</h3>
-      <div className="row"><label className="field wide"><span>This song plays</span><select value={show?.id ?? ''} onChange={(e) => assign(e.target.value)}><option value="">No show</option>{doc.shows.map((s) => <option key={s.id} value={s.id}>{s.name}{s.song && s.song !== song.guid ? ' (now with another song)' : ''}</option>)}</select></label>
-        {show ? <button onClick={() => go('shows', show.id)}>Open this show</button> : <button className="main" onClick={() => assign('new')}>Make a new show</button>}</div>
-      {song.hasShow && <Note kind={show ? 'warn' : 'info'}>{show ? 'This song has a SoundSwitch show already. In the export, your show takes its place. The original stays on the old stick.' : 'This song has a SoundSwitch show. It stays as it is as long as you do not choose one of yours.'}</Note>}
+      <div className="row"><label className="field wide"><span>This song plays</span><select value={show?.id ?? ''} onChange={(e) => assign(e.target.value)}><option value="">{song.hasShow ? 'Its SoundSwitch show, as it is' : 'No show'}</option>{doc.shows.filter((s) => !s.from || s.song === song.guid || s.from.guid === song.guid).map((s) => <option key={s.id} value={s.id}>{s.name}{s.song && s.song !== song.guid ? ' (now with another song)' : ''}</option>)}</select></label>
+        {show ? <button onClick={() => go('shows', show.id)}>Open this show</button> : <>{song.hasShow && <button className="main" onClick={() => openOriginal(song.guid)}>View and edit its show</button>}<button className={song.hasShow ? '' : 'main'} onClick={() => assign('new')}>{song.hasShow ? 'Replace it with a new one' : 'Make a new show'}</button></>}</div>
+      {song.hasShow && show && !show.from && <Note kind="warn">This song has a SoundSwitch show already. In the export, your new show takes its place. The original stays on the old stick.</Note>}
     </section>
 
     <section className="panel"><h3>Tempo and first beat</h3>
+      {song.hasShow && (!show || show.from) && <Note>Its SoundSwitch show has its own tempo and first beat. What you set here only counts for new shows.</Note>}
       {song.steady === false && <Note kind="warn">The tempo of this song changes. Your show follows only the first tempo, so it will drift away later in the song.</Note>}
       {song.found === false && <Note kind="warn">No clear beat was found. Please set tempo and first beat yourself.</Note>}
       <div className="transport"><button className="main" onClick={() => player.toggle()} disabled={waiting}>{playing ? 'Stop' : 'Play'}</button><label className="check"><input type="checkbox" checked={click} onChange={(e) => setClick(e.target.checked)} />Click on every beat</label><span ref={clock} className="clock" />

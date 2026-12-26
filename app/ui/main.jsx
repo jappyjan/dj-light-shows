@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { tracksOf } from '../core/timeline.js';
+import { timing } from '../core/original.js';
+import { commonTracks, tracksOf } from '../core/timeline.js';
 import { problems } from '../core/lights.js';
 import { Player, readAudio } from './audio.js';
 import { Export } from './export.jsx';
@@ -10,9 +11,9 @@ import { Songs } from './songs.jsx';
 import { Start } from './start.jsx';
 
 const player = new Player();
-/** Blocks whose light is gone, or may not be used any more, go with it. */
+/** Blocks whose light or channel is gone go with it. */
 function fit(doc) {
-  const usable = new Map(tracksOf(doc.lights).filter((t) => t.kind !== 'locked' && t.kind !== 'unknown').map((t) => [t.id, t]));
+  const own = tracksOf(doc.lights), usable = new Set([...commonTracks(own, { main: true, cues: true }), ...own].map((t) => t.id));
   let lost = 0;
   const shows = doc.shows.map((s) => { const blocks = s.blocks.filter((b) => usable.has(b.track)); lost += s.blocks.length - blocks.length; return blocks.length === s.blocks.length ? s : { ...s, blocks }; });
   return lost ? { doc: { ...doc, shows }, lost } : { doc, lost };
@@ -58,7 +59,11 @@ function App() {
   const leave = async () => { player.stop(); if (saved.current !== doc && !(await attempt(async () => { await window.api.save(doc); return true; }))) return; setState(null); setMessage(null); };
 
   // The song that belongs to the open screen, for playing and for its picture.
-  const show = doc?.shows.find((s) => s.id === showId) ?? doc?.shows[0], song = doc?.songs.find((s) => s.guid === (tab === 'shows' ? show?.song : songId)) ?? (tab === 'songs' ? doc?.songs[0] : null) ?? null;
+  const show = doc?.shows.find((s) => s.id === showId) ?? doc?.shows[0], listed = doc?.songs.find((s) => s.guid === (tab === 'shows' ? show?.song : songId)) ?? (tab === 'songs' ? doc?.songs[0] : null) ?? null;
+  // A show that SoundSwitch made comes with its own tempo and length.
+  const [originals, setOriginals] = useState({}), hash = tab === 'shows' ? show?.from?.hash : undefined, original = hash ? originals[hash] : null;
+  useEffect(() => { if (hash && !originals[hash]) attempt(() => window.api.original(hash)).then((o) => o && setOriginals((all) => ({ ...all, [hash]: { ...o, ...timing(o.show) } }))); }, [hash, originals, attempt]);
+  const song = useMemo(() => (listed && original ? { ...listed, first: original.first, bpm: original.bpm, ms: Math.max(listed.ms, original.end) } : listed), [listed, original]);
   const file = song?.mp3 ?? null, [audio, setAudio] = useState({ file: null });
   useEffect(() => {
     if (!file) return;
@@ -81,11 +86,23 @@ function App() {
     return () => removeEventListener('keydown', key);
   }, [undo, redo, tab]);
 
+  /** Puts a SoundSwitch show of the project on the timeline. */
+  const openOriginal = async (guid) => {
+    const there = doc.shows.find((s) => s.from?.guid === guid);
+    if (!there) {
+      const r = await attempt(() => window.api.openShow(doc, guid));
+      if (!r) return;
+      change((d) => ({ ...d, songs: d.songs.some((s) => s.guid === guid) ? d.songs : [...d.songs, { ...r.song, listed: true }], shows: [...d.shows.map((s) => (s.song === guid ? { ...s, song: null } : s)), r.show] }));
+      setShowId(r.show.id);
+    } else { if (there.song !== guid) change((d) => ({ ...d, shows: d.shows.map((s) => (s.id === there.id ? { ...s, song: guid } : s.song === guid ? { ...s, song: null } : s)) })); setShowId(there.id); }
+    setTab('shows');
+  };
+
   const toast = <div className="toast-place" role="status">{message && <div key={message.id} className={`toast ${message.kind}`}><span>{message.text}</span><button onClick={() => setMessage(null)}>OK</button></div>}</div>;
   if (!doc) return <><Start begin={begin} />{toast}</>;
 
   const wrong = problems(doc.lights).length, tabs = [['lights', 'Lights', doc.lights.length], ['songs', 'Songs', doc.songs.length], ['shows', 'Shows', doc.shows.length], ['export', 'Put on the stick']];
-  const common = { doc, change, attempt, say, player, playing, song, sound, waiting, base: state.base, go: (to, id) => { if (to === 'shows' && id) setShowId(id); if (to === 'songs' && id) setSongId(id); setTab(to); } };
+  const common = { original, openOriginal, doc, change, attempt, say, player, playing, song, sound, waiting, base: state.base, go: (to, id) => { if (to === 'shows' && id) setShowId(id); if (to === 'songs' && id) setSongId(id); setTab(to); } };
   return (
     <div className="shell">
       <header className="bar">

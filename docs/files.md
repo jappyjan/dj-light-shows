@@ -33,6 +33,15 @@ The exact layout is [`poc/src/script.js`](../poc/src/script.js), one grammar for
 - Brightness is a list of points in milliseconds with straight lines in between. A sudden change is two points 1 ms apart.
 - Colour is a list of blocks: `AARRGGBB`, and a second value `AAWWUU00` for amber, white and UV. UV alone is `00000000` and `0000FF00`.
 - Lights without a brightness channel can still be switched by the brightness points. Confirmed with a UV lamp.
+- Brightness and positions of a row only count inside its "active" stretches and position stretches. Colour, strobe and movement count wherever
+  the row has a block. Where a row has nothing, its group counts, then Main.
+- Positions are in the setup. A show has a list of their IDs, each with a number, and points in time with such a number. On Main a position
+  counts until the next one.
+- A movement is a block with a kind (0 to 9: circle, left-right, up-down, wide and tall oval, lying and standing eight, square, wide and tall
+  triple eight), speed and size from 0 to 1 at its start and end, and a flag for the other way round. A file with movements has a table of them
+  at the end, then `FFFFFFFF` and the name of the venue.
+- Strobe is a block with a speed in percent at its start and end.
+- A saved switch (*attribute cue*) stays in force until another one sets the same thing.
 - Sections without content are written as empty, never left out. This holds for every row in the real project.
 - Version 12 works on the Denon. Version 13 exists too.
 

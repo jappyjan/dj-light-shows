@@ -10,16 +10,32 @@ A first version is in [`app/`](app/).
 
 1. **Create everything from scratch.** This comes first: lights, songs and shows without any SoundSwitch project, not even as a hidden
    template. The app writes all files itself. *Written, and waiting for its first test on a Denon.*
-2. **Open an existing SoundSwitch project** just as well, with the same screens: see its lights and songs, change them, add shows, export a
-   copy. What is not changed stays byte for byte the same. *Works. A new show in an existing project is proven on a Denon, changed lights are
-   not yet.*
-3. Map DMX channels to lights and other things (relays, UV, hazer). *Works for lights with one part.*
-4. Make light shows by hand, on a timeline that follows the beat. *Works for brightness, colour and relays.*
+2. **Open an existing SoundSwitch project** just as well, with the same screens: see and change its lights, songs and shows, add new ones,
+   export a copy. What is not changed stays byte for byte the same. *Works. A new show in an existing project is proven on a Denon, changed
+   lights and changed SoundSwitch shows are not yet.*
+3. Map DMX channels to lights and other things (relays, UV, hazers, lasers). Everything can be used, that is up to the person who makes the
+   show. Nothing starts without a block. *Works for lights with one part.*
+4. Make light shows by hand, on a timeline that follows the beat. *Works for brightness, colour,
+   fades, flowing colours, strobe, positions, movements, and a value for any other channel.*
 5. Assign shows to songs, find tempo and first beat by itself, put everything on the stick. *Works.*
 
-**To find out on a Denon:** does it accept a setup made from scratch, changed lights, and relays switched from a show?
+**To find out on a Denon:** does it accept a setup made from scratch, changed lights, changed SoundSwitch shows, relays and
+other channels switched from a show, positions, movements and strobe? Do speed and size of a movement look right on real lights?
 
-Then: lights with several parts, more than one DMX universe, movement and strobe, songs whose tempo changes.
+Then: lights with several parts, more than one DMX universe, songs whose tempo changes.
+
+## Mid term: the Control One
+
+Support for the SoundSwitch Control One, so that the app can drive lights itself:
+
+- Send DMX from the Mac through it, to try a show or a position on the real lights without a stick.
+- Use its pads and knobs to play looks live.
+
+The first experiment (commit `719c5f4`, `src/controlone-usb.js` and `src/controlone-midi.js`) has a start for both.
+
+## Mid term: see the movement
+
+The app shows brightness and colour while a song plays. It does not show yet where moving lights point, how they move, and strobe.
 
 ## Mid term: a library of devices
 

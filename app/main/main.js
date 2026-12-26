@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { forStick, readTags } from '../core/mp3.js';
-import { exportTo, newProject, openBase, openedProject } from '../core/project.js';
+import { exportTo, newProject, openBase, openedProject, openShow, originalOf, withPositions } from '../core/project.js';
+import { describeCues } from '../core/setup.js';
 
 let window = null, base = null; // `base` is the opened project of the current one, if it has any
 const folder = () => { const d = path.join(app.getPath('userData'), 'projects'); fs.mkdirSync(d, { recursive: true }); return d; };
@@ -13,7 +14,11 @@ const fileOf = (id) => { if (!/^[0-9A-F-]{36}$/.test(id)) throw new Error('Unkno
 const store = (doc) => { const to = fileOf(doc.id), temp = `${to}.new`; fs.writeFileSync(temp, JSON.stringify(doc)); fs.renameSync(temp, to); };
 const load = (id) => JSON.parse(fs.readFileSync(fileOf(id), 'utf8'));
 const hash = (data) => createHash('sha256').update(data).digest('hex');
-const about = () => (base ? { songs: base.songs.length, withShow: base.songs.filter((s) => s.hasShow).length } : null);
+/** Songs as the window gets them. A song can be in the list more than once. */
+const forWindow = (s) => ({ guid: s.guid, title: s.title, artist: s.artist, bpm: s.beats[0]?.bpm ?? s.bpm, first: Math.max(1, Math.round((s.beats[0]?.first ?? 0) * 1000)), ms: s.ms, hasShow: s.hasShow, steady: s.beats.length === 1 });
+const about = () => { if (!base) return null; const shows = [...new Map(base.songs.filter((s) => s.hasShow).map((s) => [s.guid, forWindow(s)])).values()].sort((a, b) => a.title.localeCompare(b.title)); return { songs: base.songs.length, withShow: shows.length, shows, cues: describeCues(base.setup) }; };
+/** The files of opened shows are kept here, so that the changes still fit when the stick has the changed show on it. */
+const original = (hash) => { if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Unknown show'); const d = path.join(app.getPath('userData'), 'originals'); fs.mkdirSync(d, { recursive: true }); return path.join(d, `${hash}.ssfile`); };
 const pick = async (options) => { const r = await dialog.showOpenDialog(window, options); return r.canceled ? null : r.filePaths[0]; };
 
 function useBase(dir) {
@@ -22,9 +27,11 @@ function useBase(dir) {
   if (!fs.existsSync(fileOf(fresh.id))) return { doc: fresh, base: about() };
   const doc = load(fresh.id);
   // The project was changed somewhere else since: its lights count, our songs and shows stay.
-  if (doc.setupHash !== fresh.setupHash) return { doc: { ...fresh, songs: doc.songs, shows: doc.shows }, base: about(), note: 'The lights of this project were changed outside this app. The app now shows them as they are in the project.' };
-  return { doc: { ...doc, base: base.dir, name: base.name }, base: about() };
+  if (doc.setupHash !== fresh.setupHash) return { doc: { ...fresh, songs: doc.songs, shows: doc.shows, positions: joined(fresh.positions, doc.positions) }, base: about(), note: 'The lights of this project were changed outside this app. The app now shows them as they are in the project.' };
+  return { doc: { ...withPositions(doc, base), base: base.dir, name: base.name }, base: about() };
 }
+/** The positions of the project, and after them those that were made in this app. */
+const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !fresh.some((x) => x.id === p.id))];
 
 /** Title, artist and ID of an MP3. `wanted` is set when it belongs to a song from the list. */
 function songFrom(file, wanted) {
@@ -44,14 +51,16 @@ const actions = {
     if (!dir) return null;
     const r = useBase(dir); store(r.doc); return r;
   },
-  openRecent: (id) => { const doc = load(id); if (doc.base) { const r = useBase(doc.base); store(r.doc); return r; } base = null; return { doc, base: null }; },
+  openRecent: (id) => { const doc = load(id); if (doc.base) { const r = useBase(doc.base); store(r.doc); return r; } base = null; return { doc: withPositions(doc), base: null }; },
   save: (doc) => store(doc),
   search: (text) => {
     if (!base) return { hits: [], more: 0 };
     const words = text.toLowerCase().split(/\s+/).filter(Boolean), seen = new Set(), hits = base.songs.filter((s) => { if (!s.guid || seen.has(s.guid)) return false; const t = `${s.artist} ${s.title}`.toLowerCase(); if (!words.every((w) => t.includes(w))) return false; seen.add(s.guid); return true; });
     hits.sort((a, b) => b.hasShow - a.hasShow);
-    return { more: Math.max(0, hits.length - 60), hits: hits.slice(0, 60).map((s) => ({ guid: s.guid, title: s.title, artist: s.artist, bpm: s.beats[0]?.bpm ?? s.bpm, first: Math.max(1, Math.round((s.beats[0]?.first ?? 0) * 1000)), ms: s.ms, hasShow: s.hasShow, steady: s.beats.length === 1 })) };
+    return { more: Math.max(0, hits.length - 60), hits: hits.slice(0, 60).map(forWindow) };
   },
+  openShow: (doc, guid) => { const { data, show } = openShow(doc, base, guid), to = original(show.from.hash); if (!fs.existsSync(to)) fs.writeFileSync(to, data); return { show, song: forWindow(base.songs.find((s) => s.guid === guid)) }; },
+  original: (hash) => originalOf(fs.readFileSync(original(hash))),
   addSong: async () => {
     const file = await pick(mp3Filter);
     if (!file) return null;
@@ -71,7 +80,7 @@ const actions = {
     const stamp = new Date().toLocaleString('sv-SE').slice(0, 16).replace(':', '.');
     let out = path.join(where, `${doc.name.replace(/[\\/:]/g, '-')} for the stick ${stamp}`);
     for (let i = 2; fs.existsSync(out); i++) out = out.replace(/( \(\d+\))?$/, ` (${i})`);
-    return exportTo(doc, out);
+    return exportTo(doc, out, (from) => fs.readFileSync(original(from.hash)));
   },
   reveal: (file) => shell.showItemInFolder(file),
 };

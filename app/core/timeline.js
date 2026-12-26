@@ -5,65 +5,91 @@ import { beatClock, COLOURS } from '../../poc/src/design.js';
 import { FULL } from '../../poc/src/script.js';
 
 export { beatClock, COLOURS, FULL };
-export const MOVES = ['on', 'blink', 'pulse', 'swell'];
-export const INTENSITY = 4, ON = 0xffffffff;
+export const MOVES = ['on', 'blink', 'pulse', 'swell', 'fadein', 'fadeout', 'off'];
+export const INTENSITY = 4;
 /** Colours beside red, green and blue: amber, white and UV, one byte each. */
-const EXTRA = { uv: 0xff00 };
+export const EXTRA = { uv: 0xff00, 'white lamp': 0xff0000, 'amber lamp': 0xff000000 };
 
-/** Things that must never start by accident. The name counts too: some hazers have an ordinary brightness channel. */
+/** The movements, in the order of SoundSwitch's numbers (from ss-designer, MIT). */
+export const SHAPES = ['Circle', 'Left and right', 'Up and down', 'Wide oval', 'Tall oval', 'Lying eight', 'Standing eight', 'Square', 'Wide triple eight', 'Tall triple eight'];
+
+/** Things that only do something where they have a block of their own. The name counts too: some hazers have an ordinary brightness channel. */
 const RISKY = /laser|haze|hazer|smoke|fog|nebel|dunst/i;
+/** Channels that are set to a value for as long as a block lasts. */
+const VALUES = ['relay', 'hazer', 'smoke', 'laser', 'gobo', 'wheel', 'other'];
 
-/**
- * What the app may do with a part of a light. `control` is "colour", "uv" (only a UV lamp), "brightness" or null: hazers, lasers and
- * everything that is not understood stay dark, and nothing in a show can change that.
- */
+/** What can be done with a part of a light. `control` is "colour", "uv" (only a UV lamp), "brightness" or null when it has no light to dim. */
 export function abilities(light, part) {
   const has = (d) => part.channels.some((c) => c.does === d), risky = RISKY.test(light.name) || RISKY.test(part.name) || part.channels.some((c) => ['hazer', 'smoke', 'laser'].includes(c.does));
-  const control = risky ? null : has('red') && has('green') && has('blue') ? 'colour' : has('wheel') && has('brightness') ? 'colour' : has('uv') ? 'uv' : has('brightness') ? 'brightness' : null;
-  return { control, risky, dims: control !== null && !(control === 'uv' && !has('brightness')), uv: has('uv'), relays: risky ? [] : part.channels.filter((c) => c.does === 'relay').map((c) => ({ at: c.at, name: c.name })) };
+  const control = has('red') && has('green') && has('blue') ? 'colour' : has('wheel') && has('brightness') ? 'colour' : has('uv') ? 'uv' : has('brightness') ? 'brightness' : null;
+  return {
+    control, risky, dims: control !== null && !(control === 'uv' && !has('brightness')), lamps: [['uv', 'uv'], ['white', 'white lamp'], ['amber', 'amber lamp']].filter(([d]) => has(d)).map(([, n]) => n), moves: has('pan') || has('tilt'),
+    values: part.channels.filter((c) => VALUES.includes(c.does) && !(c.does === 'wheel' && control === 'colour')),
+  };
 }
 
-/** Everything that gets a row in the timeline, in order. */
+/** Everything that gets a row in the timeline, in order. `extra` rows belong to the light with the same `row`. */
 export const tracksOf = (lights) => lights.flatMap((l) => l.parts.flatMap((p) => {
-  const a = abilities(l, p), name = l.parts.length > 1 ? p.name.replace(` - ${l.name}`, '') : l.name, common = { light: l.id, row: p.row };
-  return [{ ...common, id: String(p.row), name, kind: a.control ?? (a.risky ? 'locked' : a.relays.length ? null : 'unknown'), dims: a.dims, uv: a.uv, risky: a.risky },
-    ...a.relays.map((r) => ({ ...common, id: `${p.row}/${r.at}`, name: r.name, kind: 'relay', dims: false }))].filter((t) => t.kind);
+  const a = abilities(l, p), name = l.parts.length > 1 ? p.name.replace(` - ${l.name}`, '') : l.name, common = { light: l.id, row: p.row, of: name, risky: a.risky, dims: false };
+  return [
+    ...(a.control ? [{ ...common, id: String(p.row), name, kind: a.control, dims: a.dims, lamps: a.lamps }] : []),
+    ...(a.moves ? [{ ...common, id: `${p.row}/pos`, name: 'Position', kind: 'position', extra: true }, { ...common, id: `${p.row}/shape`, name: 'Movement', kind: 'shape', extra: true }] : []),
+    ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', extra: true })),
+  ];
 }));
+/** The rows above the lights. `main`: a show from SoundSwitch, where lights follow one row. `cues`: the project has saved switches. */
+export const commonTracks = (tracks, { main = false, cues = false } = {}) => [
+  ...(main ? [{ id: 'main', name: 'All lights', kind: 'colour', dims: true, lamps: Object.keys(EXTRA) }] : []),
+  ...(tracks.some((t) => t.kind === 'position') ? [{ id: 'main/pos', name: 'Position', of: 'All moving lights', kind: 'position' }, { id: 'main/shape', name: 'Movement', of: 'All moving lights', kind: 'shape' }] : []),
+  ...(cues ? [{ id: 'cues', name: 'Saved switches', of: 'Gobos and more', kind: 'cue' }] : []),
+];
+export const isLook = (t) => ['colour', 'uv', 'brightness'].includes(t.kind);
+/** Positions of all lights and saved switches have no end: they count until the next one. */
+export const isEvent = (t) => t.kind === 'cue' || t.id === 'main/pos';
+export const valueOf = (b) => (b.value ?? 255) * 0x01010101;
 
-const argb = (name) => (name in COLOURS ? COLOURS[name] : /^#[0-9a-f]{6}$/i.test(name) ? parseInt(name.slice(1), 16) : 0xffffff);
+export const argb = (name) => (name in COLOURS ? COLOURS[name] : /^#[0-9a-f]{6}$/i.test(name) ? parseInt(name.slice(1), 16) : 0xffffff);
 
 export function checkBlocks(blocks, tracks) {
   const byTrack = new Map(tracks.map((t) => [t.id, t]));
   for (const b of blocks) {
     const t = byTrack.get(b.track);
     if (!t) throw new Error('The show uses a light that is not there any more');
-    if (t.kind === 'locked' || t.kind === 'unknown') throw new Error(`${t.name} cannot be used in a show`);
     if (!(b.from >= 0 && b.to > b.from)) throw new Error(`${t.name}: a block needs a start and an end`);
-    if (t.kind !== 'relay' && !MOVES.includes(b.move)) throw new Error(`${t.name}: unknown move "${b.move}"`);
+    if (isLook(t) && !MOVES.includes(b.move)) throw new Error(`${t.name}: unknown move "${b.move}"`);
+    if (t.kind === 'shape' && !SHAPES[b.shape]) throw new Error(`${t.name}: unknown movement`);
+    if (t.kind === 'value' && !(b.value === undefined || (Number.isInteger(b.value) && b.value >= 0 && b.value <= 255))) throw new Error(`${t.name}: the value must be from 0 to 255`);
   }
   for (const [id, t] of byTrack) {
     const mine = blocks.filter((b) => b.track === id).sort((a, b) => a.from - b.from);
-    if (mine.some((b, i) => i && b.from < mine[i - 1].to)) throw new Error(`${t.name}: two blocks are on top of each other`);
+    if (mine.some((b, i) => i && b.from < mine[i - 1].to - 1e-6)) throw new Error(`${t.name}: two blocks are on top of each other`);
   }
 }
 
 /** Brightness points (straight lines in between) and colour blocks of one light. */
 export function lightKeys(blocks, clock, end, track) {
-  const keys = [{ t: 0, level: 0 }], colours = [];
+  const keys = [{ t: 0, level: 0 }], colours = [], strobes = [];
   const point = (t, level) => { if (t > keys.at(-1).t && t <= end) keys.push({ t, level }); };
   const jump = (t, level) => { if (t === keys.at(-1).t) keys.at(-1).level = level; else { point(t - 1, keys.at(-1).level); point(t, level); } };
   for (const b of [...blocks].sort((x, y) => x.from - y.from)) {
     // A lamp that cannot dim only gets "on" and "blink", always at full.
-    const move = track.dims ? b.move : b.move === 'on' ? 'on' : 'blink', full = track.dims ? Math.round(FULL * ((b.level ?? 100) / 100)) : FULL;
+    const move = track.dims || b.move === 'off' ? b.move : b.move === 'on' ? 'on' : 'blink', full = track.dims ? Math.round(FULL * ((b.level ?? 100) / 100)) : FULL;
+    if (move === 'off') continue;
+    const stop = Math.min(clock(b.to), end);
+    if (b.strobe && track.dims) strobes.push({ start: clock(b.from), end: stop, from: b.strobe, to: b.strobe });
+    if (move === 'fadein') { jump(clock(b.from), 0); point(stop - 1, full); }
+    if (move === 'fadeout') { jump(clock(b.from), full); point(stop - 1, 0); }
     const every = b.every || (move === 'swell' ? 4 : 1), names = track.kind === 'uv' ? ['uv'] : track.kind === 'brightness' ? [] : b.colours?.length ? b.colours : ['white'];
     for (let i = 0; b.from + i * every < b.to; i++) {
       const from = b.from + i * every, to = Math.min(from + every, b.to), t = clock(from), next = clock(to);
       if (next > end) break;
       if (names.length) {
-        const name = names[i % names.length], extra = EXTRA[name] ?? 0, colour = extra ? 0 : (0xff000000 | argb(name)) >>> 0, before = colours.at(-1);
-        if (before?.end === t && before.from === colour && before.fromExtra === extra) before.end = next;
-        else colours.push({ start: t, end: next, from: colour, fromExtra: extra, to: colour, toExtra: extra });
+        // A colour is held, or goes over into the next one.
+        const paint = (name) => (EXTRA[name] ? [0, EXTRA[name]] : [(0xff000000 | argb(name)) >>> 0, 0]), [colour, extra] = paint(names[i % names.length]), [to, toExtra] = b.blend ? paint(names[(i + 1) % names.length]) : [colour, extra], before = colours.at(-1);
+        if (!b.blend && before?.end === t && before.from === colour && before.fromExtra === extra && before.to === colour && before.toExtra === extra) before.end = next;
+        else colours.push({ start: t, end: next, from: colour, fromExtra: extra, to, toExtra });
       }
+      if (move === 'fadein' || move === 'fadeout') continue;
       if (move === 'on') { if (keys.at(-1).level !== full) jump(t, full); }
       else if (move === 'blink') { const level = i % 2 ? 0 : full; if (keys.at(-1).level !== level) jump(t, level); }
       else if (move === 'pulse') { jump(t, full); point(next - 2, 0); }
@@ -72,18 +98,31 @@ export function lightKeys(blocks, clock, end, track) {
     if (keys.at(-1).level) jump(Math.min(clock(b.to), end), 0);
   }
   if (keys.at(-1).t < end) keys.push({ t: end, level: 0 });
-  return { keys, colours };
+  return { keys, colours, strobes };
 }
 
-/** Which relays are on when. Every change names all relays of the show, so that no state is left over from before. */
-export function relayStates(blocks, tracks, clock, end) {
-  const relays = tracks.filter((t) => t.kind === 'relay' && blocks.some((b) => b.track === t.id));
-  if (!relays.length) return [];
-  const spans = blocks.filter((b) => relays.some((r) => r.id === b.track)).map((b) => ({ track: b.track, from: Math.min(clock(b.from), end), to: Math.min(clock(b.to), end) }));
-  const times = [...new Set([0, end, ...spans.flatMap((s) => [s.from, s.to])])].sort((a, b) => a - b), out = [];
+/** A movement block as SoundSwitch stores it: speed and size from 0 to 1, at the start and at the end. */
+export const shapeOf = (b, start, end) => ({ params: [b.speed ?? 40, b.speedTo ?? b.speed ?? 40, b.size ?? 40, b.sizeTo ?? b.size ?? 40].map((x) => x / 100), flag: b.reverse ? 1 : 0, start, end, kind: b.shape });
+
+/**
+ * The channels that are set to a value, as moments: { t, values: [{ track, value }] }. A value stays until it is set again. In a new show the
+ * first moment sets everything the show uses to 0. `before(track, t)` says what an opened show does itself, which comes back after a block.
+ */
+export function valueStates(blocks, tracks, clock, end, before = null, others = []) {
+  const used = tracks.filter((t) => ['relay', 'value'].includes(t.kind) && blocks.some((b) => b.track === t.id));
+  if (!used.length) return [];
+  const spans = blocks.flatMap((b) => { const t = used.find((x) => x.id === b.track); return t ? [{ track: t, from: Math.min(clock(b.from), end), to: Math.min(clock(b.to), end), value: valueOf(b) }] : []; });
+  // Where the opened show sets something itself inside a block, the block says it again right after.
+  const again = others.filter((t) => spans.some((s) => s.from <= t && t < s.to)).map((t) => t + 1);
+  const times = [...new Set([...(before ? [] : [0, end]), ...spans.flatMap((s) => [s.from, s.to]), ...again])].sort((a, b) => a - b), out = [];
   for (const t of times) {
-    const on = relays.map((r) => t < end && spans.some((s) => s.track === r.id && s.from <= t && t < s.to)), key = on.join();
-    if (out.at(-1)?.key !== key) out.push({ t, key, on, relays });
+    const values = used.flatMap((track) => {
+      const mine = spans.find((s) => s.track === track && s.from <= t && t < s.to);
+      if (before && !mine && !spans.some((s) => s.track === track && s.to === t)) return [];
+      return [{ track, value: t >= end && !before ? 0 : mine ? mine.value : before ? before(track, t) : 0 }];
+    });
+    const key = JSON.stringify(values.map((v) => [v.track.id, v.value]));
+    if (values.length && (again.includes(t) || out.at(-1)?.key !== key)) out.push({ t, key, values });
   }
   return out;
 }

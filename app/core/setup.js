@@ -165,7 +165,7 @@ function changeLight(f, v, was, l, projectId) {
   });
 }
 
-/** Adds things to switch, such as "relay 1 on", as attribute cues. `states` are lists of { row, type, value }. Returns their places in the list. */
+/** Adds things to switch, such as "relay 1 on", as attribute cues. `states` have a name and a list of { row, type, value }. Returns their places in the list. */
 export function addCues(f, states, projectId) {
   if (!states.length) return { setup: f, places: [] };
   f = structuredClone(f);
@@ -177,4 +177,51 @@ export function addCues(f, states, projectId) {
     return list.items.length - 1;
   });
   return { setup: f, places };
+}
+
+const CENTRE = 0x7fffffff;
+/** The saved positions of moving lights: { id, name, aims: { row: [pan, tilt] } }, each from 0 to 0xffffffff. */
+export function describePositions(f) {
+  const { guid } = mainVenue(f);
+  return f.positions.items.map((p) => ({ id: p.guid, name: p.name, aims: Object.fromEntries((p.venues.find((v) => v.guid === guid)?.values ?? []).map((a) => [a.row, [a.pan, a.tilt]])) }));
+}
+/** A copy of the setup with the positions in `want`. Those that did not change keep every byte. Positions stay in their place, because shows count them. */
+export function applyPositions(f, want, lights) {
+  const before = describePositions(f), moving = lights.flatMap((l) => l.parts.filter((p) => p.channels.some((c) => c.does === 'pan' || c.does === 'tilt')).map((p) => p.row));
+  if (JSON.stringify(before) === JSON.stringify(want)) return f;
+  if (before.some((p, i) => want[i]?.id !== p.id)) throw new Error('A saved position of this project is missing');
+  f = structuredClone(f);
+  const { guid } = mainVenue(f), rows = flat(mainVenue(f).tracks).filter((t) => !t.tracks).map((t) => t.row);
+  want.forEach((p, i) => {
+    if (!p.name.trim()) throw new Error('A position needs a name');
+    if (JSON.stringify(before[i]) === JSON.stringify(p)) return;
+    let item = f.positions.items[i];
+    if (!item) { item = { venues: [], name: p.name, colour: TRACK_COLOURS[i % TRACK_COLOURS.length], guid: p.id }; f.positions.items.push(item); f.positions.order.push(i); }
+    item.name = p.name;
+    let mine = item.venues.find((v) => v.guid === guid);
+    if (!mine) item.venues.unshift(mine = { guid, values: rows.map((row) => ({ row, pan: CENTRE, tilt: CENTRE })) });
+    for (const row of moving) {
+      const [pan, tilt] = p.aims[row] ?? [CENTRE, CENTRE], old = mine.values.find((v) => v.row === row);
+      if (old) { old.pan = pan; old.tilt = tilt; } else if (p.aims[row]) mine.values.push({ row, pan, tilt });
+    }
+  });
+  return f;
+}
+export const describeCues = (f) => f.cues.items.map((c) => ({ id: c.guid, name: c.name || 'No name' }));
+
+/** SoundSwitch's number for what a channel does. Relays, hazers and such have none of their own, so it depends on the light. */
+export function typeOf(setup, row, channel) {
+  const v = mainVenue(setup), device = flat(v.tracks).find((t) => t.row === row)?.device, at = v.devices.findIndex((d) => d.device === device);
+  let n = 0;
+  for (const l of v.lights) for (let i = 0; i < l.cells.length; i++) if (n++ === at) {
+    const p = setup.venues.flatMap((x) => x.profiles).find((x) => x.guid === l.profile), a = p.modes[l.mode].cells[i].attributes.find((x) => x.channel === channel);
+    if (a) return a.type;
+  }
+  throw new Error('A channel of the show was not found in the light setup');
+}
+/** Writes the moments of valueStates() as cues. Gives the setup with those cues in it and { t, id } for the show. */
+export function valueCues(setup, moments, projectId) {
+  const cues = moments.map((m) => ({ t: m.t, key: m.key, name: m.values.map(({ track, value }) => `${track.name} ${track.kind === 'relay' ? (value ? 'on' : 'off') : Math.round(value / 0x01010101)}`).join(', ').slice(0, 60), values: m.values.map(({ track, value }) => ({ row: track.row, type: typeOf(setup, track.row, Number(track.id.split('/')[1])), value })).sort((a, b) => a.row - b.row || a.type - b.type) }));
+  const unique = [...new Map(cues.map((c) => [c.key, c])).values()], added = addCues(setup, unique, projectId), id = new Map(unique.map((c, i) => [c.key, added.setup.cues.items[added.places[i]].guid]));
+  return { setup: added.setup, cues: cues.map((c) => ({ t: c.t, id: id.get(c.key) })) };
 }

@@ -1,20 +1,27 @@
 // A project of the app, and how it becomes the files for a stick. A new project and an opened one are the same thing here: a list of
 // lights, songs and shows. The only difference is `base`: the folder of the opened project, or null.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { findProjects } from '../../poc/src/project.js';
 import { addToSongList, readSongList, writeSongList } from '../../poc/src/song-list.js';
+import { readScript, writeScript } from '../../poc/src/script.js';
 import { readVenues } from '../../poc/vendor/ss-designer/venue.ts';
+import { applyBlocks, partsOf, putCues, timing } from './original.js';
 import { LOOP_COUNT, newLoops } from './loops.js';
 import { fileName, forStick } from './mp3.js';
 import { DOES, problems } from './lights.js';
-import { applyLights, describe, emptySetup, guidFrom, mainVenue } from './setup.js';
+import { applyLights, applyPositions, describe, describePositions, emptySetup, guidFrom, mainVenue, typeOf, valueCues } from './setup.js';
 import { readSetup, writeSetup } from './setup-format.js';
-import { buildShow, darkLoop } from './show.js';
+import { buildShow, darkLoop, endingFor } from './show.js';
+import { commonTracks, tracksOf, valueStates } from './timeline.js';
 
 const SETUP = 'SoundSwitchVenues.bin', SONGS = 'SoundSwitchTrackMap.bin';
 
-export const newProject = (name, seed = `${Date.now()} ${Math.random()}`) => ({ version: 1, id: guidFrom('project', name, seed), name, base: null, lights: [], nextId: 3, songs: [], shows: [] });
+export const newProject = (name, seed = `${Date.now()} ${Math.random()}`) => withPositions({ version: 1, id: guidFrom('project', name, seed), name, base: null, lights: [], nextId: 3, songs: [], shows: [] });
+/** Projects saved by the first version of the app have no positions yet. */
+export const withPositions = (doc, base = null) => (doc.positions ? doc : { ...doc, positions: describePositions(base?.setup ?? emptySetup(doc.id, doc.name)) });
 
 /** What is in a project folder. Only reads. */
 export function openBase(folder) {
@@ -29,7 +36,42 @@ export function openBase(folder) {
 
 export function openedProject(base) {
   const v = mainVenue(base.setup);
-  return { version: 1, id: guidFrom('opened', v.guid), name: base.name, base: base.dir, lights: describe(base.setup), nextId: v.nextRow, songs: [], shows: [] };
+  return { version: 1, id: guidFrom('opened', v.guid), name: base.name, base: base.dir, lights: describe(base.setup), nextId: v.nextRow, songs: [], shows: [], positions: describePositions(base.setup) };
+}
+
+const hashOf = (data) => createHash('sha256').update(data).digest('hex');
+const showFile = (base, guid) => fs.readFileSync(path.join(base.dir, `{${guid}}.ssfile`));
+/** The rows of the timeline for an opened show: everything that has a row in it. */
+const editable = (lights, show, venue) => { const rows = new Set(show.venues.find((v) => v.guid === venue)?.rows.map((r) => r.id)), own = tracksOf(lights).filter((t) => rows.has(t.row)); return [...commonTracks(own, { main: true, cues: true }), ...own]; };
+
+/** A show that SoundSwitch made, ready for the timeline. `data` is its file, which has to be kept: the edited show refers to it. */
+export function openShow(doc, base, guid) {
+  const song = base.songs.find((s) => s.guid === guid), data = showFile(base, guid), show = readScript(data), venue = mainVenue(base.setup).guid;
+  if (!song) throw new Error('This song is not in the song list of the project');
+  timing(show);
+  const tracks = editable(doc.lights, show, venue);
+  return { data, show: { id: `original ${guid}`, name: song.title, song: guid, from: { guid, hash: hashOf(data), venue, tracks: tracks.map((t) => t.id) }, blocks: partsOf(show, venue, tracks) } };
+}
+/** What the window needs to draw it. */
+export const originalOf = (data) => ({ show: readScript(data) });
+
+/** An opened show with the blocks as they are now. Gives the show, or the same object when nothing changed, and the setup it belongs to. */
+function editShow(show, blocks, from, { setup, lights, id }) {
+  const all = editable(lights, show, from.venue), values = all.filter((t) => ['relay', 'value'].includes(t.kind)), tracks = all.filter((t) => from.tracks.includes(t.id) && !values.includes(t));
+  const missing = blocks.find((b) => b.move !== 'original' && ![...tracks, ...values].some((t) => t.id === b.track));
+  if (missing) throw new Error('a block is on a light that this show does not have');
+  const order = (f) => ({ positions: f.positions.items.map((p) => p.guid), cues: f.cues.items.map((c) => c.guid) });
+  let out = applyBlocks(show, from.venue, tracks, blocks, order(setup));
+
+  // Channels with a value are switched by saved switches. After a block, what the show itself says about the channel counts again.
+  const { clock, end } = timing(show), cueOf = new Map(out.cuePresets.map((p) => [p.index, setup.cues.items.find((c) => c.guid === p.guid)]));
+  const says = (cue, track) => cueOf.get(cue.index)?.venues.find((v) => v.guid === from.venue)?.values.find((v) => v.row === track.row && v.type === typeOf(setup, track.row, Number(track.id.split('/')[1])))?.value;
+  const used = values.filter((t) => blocks.some((b) => b.track === t.id)), sets = out.cues.filter((c) => used.some((t) => says(c, t) !== undefined));
+  const moments = valueStates(blocks, values, clock, end, (track, t) => sets.filter((c) => c.t <= t).reduce((v, c) => says(c, track) ?? v, 0), sets.map((c) => c.t));
+  if (moments.length) { const made = valueCues(setup, moments, id); setup = made.setup; out = putCues(out, made.cues, order(setup).cues); }
+  if (out === show) return { show, setup };
+  const moving = [out.main, ...out.venues.flatMap((v) => v.rows)].some((r) => r.shapes?.length);
+  return { show: { ...out, ending: moving ? out.ending ?? endingFor(mainVenue(setup).name) : null }, setup };
 }
 
 const projectFile = (id) => `${JSON.stringify({
@@ -56,18 +98,21 @@ const plain = (lights) => JSON.stringify([...lights].sort((a, b) => a.id - b.id)
  * Everything that goes on the stick, as { path: data }. For an opened project these are only the files that differ from it.
  * `report` says in plain words what happens.
  */
-export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null) {
+export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, originalFile = (from) => showFile(base, from.guid)) {
   if (!doc.lights.length) throw new Error('Add at least one light first');
   const wrong = problems(doc.lights);
   if (!base && wrong.length) throw new Error(wrong.map((w) => w.text).join('\n'));
   const files = {}, report = [], start = base ? base.setup : emptySetup(doc.id, doc.name);
-  let setup = applyLights(start, doc.lights, doc.id);
-  const inProject = {}, shows = doc.shows.filter((s) => s.song && s.blocks.length), added = [];
-  const lightsChanged = setup !== start;
+  doc = withPositions(doc, base);
+  const lit = applyLights(start, doc.lights, doc.id), aimed = applyPositions(lit, doc.positions, doc.lights);
+  let setup = aimed;
+  const inProject = {}, shows = doc.shows.filter((s) => s.song && !s.from && s.blocks.length), added = [];
 
   // First what every show needs from the setup, so that all of them are made for the same one.
   const songOf = (show) => { const s = doc.songs.find((x) => x.guid === show.song); if (!s) throw new Error(`The song of "${show.name}" is missing`); return s; };
   for (const show of shows) setup = named(show, () => buildShow({ setup, lights: doc.lights, blocks: show.blocks, song: songOf(show), projectId: doc.id })).setup;
+  const originals = doc.shows.filter((x) => x.from && x.song).map((s) => { const data = originalFile(s.from); return { s, data, show: readScript(data) }; });
+  for (const { s, show } of originals) setup = named(s, () => editShow(show, s.blocks, s.from, { setup, lights: doc.lights, id: doc.id })).setup;
   for (const show of shows) {
     const song = songOf(show), known = base?.songs.find((s) => s.guid === song.guid);
     inProject[`{${song.guid}}.ssfile`] = named(show, () => buildShow({ setup, lights: doc.lights, blocks: show.blocks, song, projectId: doc.id })).file;
@@ -84,11 +129,23 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null) {
     if (known && !song.mp3) report.push(`"${song.title}" itself is not in the export: it has to be on the stick already, with its SoundSwitch ID`);
   }
 
+  for (const { s, data, show } of originals) named(s, () => {
+    const { show: changed } = editShow(show, s.blocks, s.from, { setup, lights: doc.lights, id: doc.id }), now = showFile(base, s.from.guid);
+    if (hashOf(data) !== s.from.hash) throw new Error('the original is not the one that was opened. Open it again');
+    if (changed === show) return report.push(`The SoundSwitch show of "${s.name}" is not changed`);
+    const file = Buffer.from(writeScript(changed));
+    if (!isDeepStrictEqual(readScript(file), changed)) throw new Error('the show does not read back the same, so nothing was written');
+    if (!file.equals(now)) inProject[`{${s.from.guid}}.ssfile`] = file;
+    report.push(`The SoundSwitch show of "${s.name}" has your changes`);
+    if (hashOf(now) !== s.from.hash && !file.equals(now)) report.push(`The show of "${s.name}" was also changed outside this app since you opened it. Yours takes its place`);
+  });
+
   if (setup !== start) { inProject[SETUP] = writeSetup(setup); checkSetup(inProject[SETUP], doc.lights); }
   if (base) {
     if (added.length) inProject[SONGS] = added.reduce(addToSongList, base.songFile);
-    if (lightsChanged) report.push('The light setup is changed. A changed setup has not been tried on a Denon yet');
-    else if (setup !== start) report.push('Relay switches are added to the light setup. That has not been tried on a Denon yet');
+    if (lit !== start) report.push('The light setup is changed. A changed setup has not been tried on a Denon yet');
+    if (aimed !== lit) report.push('Positions are changed or added. That has not been tried on a Denon yet');
+    if (setup !== aimed) report.push('Switches for relays and other channels are added to the light setup. That has not been tried on a Denon yet');
   } else {
     inProject[SONGS] = writeSongList(added);
     inProject['.ssproj'] = Buffer.from(projectFile(doc.id));
@@ -105,11 +162,11 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null) {
 function named(show, go) { try { return go(); } catch (e) { throw new Error(`${show.name}: ${e.message}`); } }
 
 /** Writes the export into a folder that does not exist yet. An opened project is copied completely, then the changed files go over it. */
-export function exportTo(doc, out) {
+export function exportTo(doc, out, originalFile) {
   if (fs.existsSync(out)) throw new Error(`${out} already exists. Choose another name`);
   const base = doc.base ? openBase(doc.base) : null;
   if (base) { const inside = path.relative(base.dir, out); if (!inside.startsWith('..') && !path.isAbsolute(inside)) throw new Error('The export cannot go into the opened project'); }
-  const { files, report, folder } = buildFiles(doc, base);
+  const { files, report, folder } = buildFiles(doc, base, originalFile);
   fs.mkdirSync(path.join(out, folder), { recursive: true });
   let kept = 0;
   if (base) for (const n of fs.readdirSync(base.dir, { recursive: true })) {
