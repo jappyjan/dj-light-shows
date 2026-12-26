@@ -174,6 +174,18 @@ test('a stick that is pulled out while saving is put right when it is back', () 
   }
 });
 
+test('a folder that a pulled stick leaves behind is not taken for the stick', () => {
+  let count = 0, s;
+  s = setting({ io: { step: (name) => { if (name === 'place' && ++count === 2) { fs.renameSync(s.stick, `${s.stick} is away`); fs.mkdirSync(s.stick); throw stop('EIO'); } } } });
+  const before = everything(s.stick), { doc } = s.open(), all = path.join(s.home, 'backups');
+  assert.throws(() => s.save(withShow(doc, { ...LOOSE, mp3: mp3(path.join(s.stick, 'Loose.mp3'), 9) })));
+  assert.deepEqual(everything(s.stick), {}, 'nothing is written into what was left behind');
+  assert.equal(repairAll(all, s.stick), null);
+  fs.rmdirSync(s.stick); fs.renameSync(`${s.stick} is away`, s.stick);
+  assert.deepEqual(repairAll(all, s.stick), {});
+  assert.deepEqual(Object.fromEntries(Object.entries(everything(s.stick)).filter(([n]) => n !== 'Loose.mp3')), before);
+});
+
 test('a cut off save is taken back before the next one, never after it', () => {
   let away = false, s;
   s = setting({ io: { step: (name) => { if (away && name === 'place') { fs.renameSync(s.stick, `${s.stick} is away`); throw stop('EIO'); } } } });

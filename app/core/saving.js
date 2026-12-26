@@ -33,7 +33,8 @@ export function repairAll(home, location) {
   for (const key of fs.readdirSync(home)) {
     const dir = path.join(home, key);
     if (!fs.statSync(dir).isDirectory() || !fs.readdirSync(dir).some((id) => { const m = readJson(path.join(dir, id, 'backup.json')); return m?.state === 'writing' && m.location === location; })) continue;
-    done = { ...done, ...backups(dir, location).repair() };
+    // What cannot be put right yet stays to be done, and is not in the way of other projects there.
+    try { done = { ...done, ...backups(dir, location).repair() }; } catch (e) { if (e.code !== 'missing') throw e; }
   }
   return done;
 }
@@ -90,7 +91,10 @@ export function backups(home, location, io = {}) {
 
   /** Puts everything back that an unfinished save has touched. */
   function rollBack(id) {
-    const m = manifest(id), here = () => { if (!fs.existsSync(location)) throw new SaveError('missing', 'The location is not connected. Connect it and open the project again'); };
+    const m = manifest(id), kept = m.files.filter((f) => f.was && f.next), ours = new Set(m.files.map((f) => f.path.split('/')[0]));
+    // A stick that was pulled out can leave its folder behind, with nothing in it but what this save made there.
+    const left = () => kept.length > 0 && !kept.some((f) => fs.existsSync(at(f.path))) && fs.readdirSync(location).every((n) => n.startsWith('.') || ours.has(n.replace(NEW, '')));
+    const here = () => { if (!fs.existsSync(location) || left()) throw new SaveError('missing', 'The location is not connected. Connect it and open the project again'); };
     // Without the location everything looks as if it was gone already. Nothing is made there then, and the work stays to be done.
     here();
     for (const f of m.files) {
@@ -134,7 +138,7 @@ export function backups(home, location, io = {}) {
         for (const n of names) if (!plan[n]) for (let d = path.dirname(n); d.includes('.djlights'); d = path.dirname(d)) try { fs.rmdirSync(at(d)); } catch { break; }
       } catch (e) {
         const plain = plainly(e, location);
-        if (id) try { rollBack(id); } catch { plain.message += '. The save was cut off. Open the project again and the app puts everything back'; plain.cut = true; }
+        if (id) try { rollBack(id); } catch { plain.message += '. The save was cut off. The app puts that right when you save or open it again'; plain.cut = true; }
         throw plain;
       }
       this.tidy();

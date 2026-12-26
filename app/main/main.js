@@ -154,7 +154,7 @@ function saveTo(doc, location, name) {
     } else Object.assign(now, { dir, location, seen: null });
     const r = saveNow(doc), old = from && readJson(workFile(before.key));
     // The changes are in the copy now, so the project they were made in is as it was saved.
-    if (old && before.key !== now.key) writeJson(workFile(before.key), { ...old, dirty: false });
+    if (old && before.key !== now.key) { const f = workFile(before.key), { atime, mtime } = fs.statSync(f); writeJson(f, { ...old, dirty: false }); fs.utimesSync(f, atime, mtime); }
     return r;
   } catch (e) {
     now = before;
