@@ -19,6 +19,9 @@ async function tagsOf(file) {
   } finally { await f.close(); }
 }
 
+/** The files an earlier scan found, to have something to show until the next one is through. */
+export const remembered = (known) => Object.entries(known).map(([file, [, , tags]]) => ({ file, mp3: /\.mp3$/i.test(file), ...tags }));
+
 /**
  * Finds the music files in a location: [{ file, title, artist, id, mp3 }], `file` counted from the location. `known` are results from before,
  * { file: [size, time, tags] }: a file that did not change is not read again. `stop()` may end it early.
@@ -30,7 +33,7 @@ export async function scan(location, { known = {}, tell = () => {}, stop = () =>
     try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       if (stop()) return;
-      if (e.isSymbolicLink() || SKIP.test(e.name)) continue;
+      if (e.isSymbolicLink() || (e.isDirectory() ? SKIP.test(e.name) : e.name.startsWith('.'))) continue;
       const at = path.join(dir, e.name), name = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) { await walk(at, name); continue; }
       if (!e.isFile() || !AUDIO.test(e.name)) continue;
@@ -70,15 +73,16 @@ export class Library {
   /** The music files that were found. */
   setFiles(files) { this.#files = files; this.#build(); }
 
-  /** Which entry a file belongs to: by ID, by its whole path, by its path in the location, then by its name together with title or artist. If two would fit, none is taken. */
+  /** Which entry a file belongs to: by its ID, by its whole path, by its path in the location, then by its name together with title or artist. If two would fit, none is taken. */
   #build() {
     const entries = this.#entries, byId = new Map(entries.filter((e) => e.guid).map((e) => [e.guid, e])), names = new Set(this.#files.filter((f) => !f.id || !byId.has(f.id)).map((f) => plain(last(f.file)))), byName = new Map(), file = new Map(), rest = [];
     if (names.size) for (const e of entries) { const n = plain(last(slashes(e.path))); if (names.has(n)) byName.set(n, [...(byName.get(n) ?? []), e]); }
     const only = (list) => (list.length === 1 ? list[0] : null);
     for (const f of this.#files) {
       let e = f.id ? byId.get(f.id) : null;
-      if (!e && !f.id) {
-        const all = byName.get(plain(last(f.file))) ?? [], full = plain(path.join(this.#location ?? '', f.file)), end = `/${plain(f.file)}`;
+      // A file can have an ID that this project does not know. Then it can only be meant by an entry that has none itself.
+      if (!e && !this.guids.has(f.id)) {
+        const all = (byName.get(plain(last(f.file))) ?? []).filter((x) => !f.id || !x.guid), full = plain(path.join(this.#location ?? '', f.file)), end = `/${plain(f.file)}`;
         for (const fits of [(x) => plain(slashes(x.path)) === full, (x) => plain(slashes(x.path)).endsWith(end) && f.file.includes('/'), (x) => (f.title && plain(f.title) === plain(x.title)) || (f.artist && plain(f.artist) === plain(x.artist)) || (!f.title && plain(last(f.file)).includes(plain(x.title)) && x.title.length > 2)]) {
           const hits = all.filter(fits);
           if (hits.length) { e = only(hits); break; }
@@ -177,7 +181,11 @@ export class Library {
   }
   #listedId(r) { return this.#entries.length && !r.key.startsWith('entry '); }
   /** The song of the list without an ID whose whole path is this file. */
-  entryAt(file) { const p = plain(file), all = this.#entries.filter((e) => !e.guid && plain(slashes(e.path)) === p); return all.length === 1 ? all[0] : null; }
+  entryAt(file) {
+    if (!this.#paths) { this.#paths = new Map(); for (const e of this.#entries) if (!e.guid) { const p = plain(slashes(e.path)); this.#paths.set(p, this.#paths.has(p) ? null : e); } }
+    return this.#paths.get(plain(file)) ?? null;
+  }
+  #paths = null;
   /** One song by its key. */
   find(key, doc = null) { const r = this.#with(doc).find((x) => x && (x.key === key || x.guid === key)); return r ? { ...this.#forWindow(r), mp3: this.fileOf(r) } : null; }
 }
