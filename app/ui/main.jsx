@@ -1,125 +1,254 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+// The window: which project is open, what was changed in it, and which screen is on.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { timing } from '../core/original.js';
-import { commonTracks, tracksOf } from '../core/timeline.js';
 import { problems } from '../core/lights.js';
+import { fitParts, isEmpty, starts } from '../core/looks.js';
+import { defaultStage, fitStages } from '../core/stage.js';
+import { commonTracks, tracksOf } from '../core/timeline.js';
+import { api, on } from './api.js';
 import { Player, readAudio } from './audio.js';
-import { Export } from './export.jsx';
-import { Lights } from './lights.jsx';
-import { Shows } from './shows.jsx';
+import { partsFrom } from './find.js';
+import { Live } from './live.jsx';
+import { Choice, Icon, newId, Sheet, TextField, useKey, useLatest } from './parts.jsx';
+import { Song } from './song.jsx';
 import { Songs } from './songs.jsx';
+import { Stage } from './stage.jsx';
 import { Start } from './start.jsx';
 
 const player = new Player();
-/** Blocks whose light or channel is gone go with it. */
-function fit(doc) {
-  const own = tracksOf(doc.lights), usable = new Set([...commonTracks(own, { main: true, cues: true }), ...own].map((t) => t.id));
-  let lost = 0;
-  const shows = doc.shows.map((s) => { const blocks = s.blocks.filter((b) => usable.has(b.track)); lost += s.blocks.length - blocks.length; return blocks.length === s.blocks.length ? s : { ...s, blocks }; });
-  return lost ? { doc: { ...doc, shows }, lost } : { doc, lost };
+
+/** Blocks and own settings whose light or channel is gone go with it, every light has a place on every stage, and shows that were removed are remembered. */
+function fit(doc, before, saved) {
+  let next = doc, lost = 0;
+  if (doc.lights !== before.lights) {
+    const own = tracksOf(doc.lights), usable = new Set([...commonTracks(own, { main: true, cues: true }), ...own].map((t) => t.id).concat('all', 'main', own.map((t) => String(t.row)))), known = (k) => usable.has(k) || (k.endsWith('/move') && usable.has(`${k.slice(0, -5)}/shape`));
+    const shows = doc.shows.map((s) => { const blocks = s.blocks.filter((b) => usable.has(b.track)), parts = s.parts?.map((p) => (Object.keys(p.own ?? {}).every(known) ? p : { ...p, own: Object.fromEntries(Object.entries(p.own).filter(([k]) => known(k))) })); lost += s.blocks.length - blocks.length; return blocks.length === s.blocks.length && (!parts || parts.every((p, i) => p === s.parts[i])) ? s : { ...s, blocks, ...(parts ? { parts } : {}) }; });
+    next = { ...next, shows, ...(doc.stages.length ? { stages: fitStages(doc.stages, doc.lights) } : {}) };
+  }
+  if (doc.shows !== before.shows && saved) {
+    const now = new Set(doc.shows.map((s) => s.song)), gone = saved.shows.filter((s) => !s.from && s.song && !isEmpty(s) && !now.has(s.song) && !next.removed.includes(s.song)).map((s) => s.song);
+    if (gone.length) next = { ...next, removed: [...next.removed, ...gone] };
+  }
+  return { doc: next, lost };
 }
+/** What is not saved yet, for the list of songs. */
+const overlayOf = (s) => s && { songs: s.doc.songs.map(({ guid, title, artist, bpm, ms, first, mp3, entry }) => ({ guid, title, artist, bpm, ms, first, mp3, entry })), shows: s.doc.shows.filter((x) => x.song && !isEmpty(x)).map((x) => x.song), removed: s.doc.removed, changed: s.doc.shows.filter((x) => x.song && !same(x, s.saved?.shows.find((y) => y.id === x.id))).map((x) => x.song) };
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 function App() {
-  const [state, setState] = useState(null); // { doc, base, past, future, merge }
-  const [tab, setTab] = useState('lights'), [message, setMessage] = useState(null), [songId, setSongId] = useState(null), [showId, setShowId] = useState(null);
-  const doc = state?.doc;
+  // The project: { doc, clean, saved, about, past, future, merge }. `clean` is the version that is in the location, `saved` what was there last.
+  const box = useRef(null), timer = useRef(0), [, draw] = useReducer((n) => n + 1, 0), put = useCallback((next) => { box.current = next; draw(); }, []), state = box.current, doc = state?.doc;
+  const [screen, setScreen] = useState('songs'), [open, setOpen] = useState(null), [drafts, setDrafts] = useState({}), [stageId, setStageId] = useState(null), [message, setMessage] = useState(null), [question, setQuestion] = useState(null), [busy, setBusy] = useState(null), [picking, setPicking] = useState(null), [list, setList] = useState({ text: '', filter: 'here', sort: 'title' }), [wantAdd, setWantAdd] = useState(false), [ready, setReady] = useState(false);
   const say = useCallback((text, kind = 'info') => setMessage({ text, kind, id: Math.random() }), []);
   // Problems stay until they are read. Everything else goes away by itself.
-  useEffect(() => { if (!message || message.kind === 'bad') return; const id = setTimeout(() => setMessage(null), 7000); return () => clearTimeout(id); }, [message]);
+  useEffect(() => { if (!message || message.kind === 'bad') return; const id = setTimeout(() => setMessage(null), 6000); return () => clearTimeout(id); }, [message]);
   const attempt = useCallback(async (go) => { try { return await go(); } catch (e) { say(e.message, 'bad'); return null; } }, [say]);
+  /** Asks something in a sheet. `buttons` are [[answer, name, kind]]. Closing the sheet answers null. */
+  const ask = useCallback((q) => new Promise((ok) => setQuestion({ ...q, answer: (v) => { setQuestion(null); ok(v); } })), []);
+  const dirty = !!state && state.doc !== state.clean;
+
+  // What is on the screen is also in the app's own folder, so nothing is lost when the app or the Mac stops.
+  const flush = useCallback(async () => { clearTimeout(timer.current); timer.current = 0; const s = box.current; if (s && s.kept !== s.doc) { s.kept = s.doc; await api.keep(s.doc, s.doc !== s.clean); } }, []);
+  useEffect(() => { if (!state || state.kept === state.doc) return; clearTimeout(timer.current); timer.current = setTimeout(() => flush().catch((e) => say(`Your work could not be kept: ${e.message}`, 'bad')), 250); }, [doc, flush, say]);
+  useEffect(() => { document.title = doc ? `${doc.name}${dirty ? ' (not saved)' : ''}` : 'DJ Light Shows'; }, [doc?.name, dirty]);
 
   /** Every change goes through here. Changes with the same `merge` name shortly after each other are undone together. */
-  const change = useCallback((make, merge = null) => setState((s) => {
-    const next = fit(make(s.doc));
-    if (next.doc === s.doc) return s;
-    if (next.lost) queueMicrotask(() => say(`${next.lost} ${next.lost === 1 ? 'block' : 'blocks'} of this light ${next.lost === 1 ? 'was' : 'were'} removed from your shows. Undo brings everything back`));
-    const together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
-    return { ...s, doc: next.doc, past: together ? s.past : [...s.past.slice(-200), s.doc], future: [], merge: merge && { name: merge, at: Date.now() } };
-  }), [say]);
-  const undo = useCallback(() => setState((s) => (s?.past.length ? { ...s, doc: s.past.at(-1), past: s.past.slice(0, -1), future: [s.doc, ...s.future], merge: null } : s)), []);
-  const redo = useCallback(() => setState((s) => (s?.future.length ? { ...s, doc: s.future[0], past: [...s.past, s.doc], future: s.future.slice(1), merge: null } : s)), []);
+  const change = useCallback((make, merge = null) => {
+    const s = box.current, made = make(s.doc);
+    if (made === s.doc) return;
+    const { doc: next, lost } = fit(made, s.doc, s.saved), together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
+    if (lost) say(`${lost} ${lost === 1 ? 'block' : 'blocks'} of this light went too. Undo brings all back`);
+    put({ ...s, doc: next, past: together ? s.past : [...s.past.slice(-200), s.doc], future: [], merge: merge && { name: merge, at: Date.now() } });
+  }, [put, say]);
+  const undo = () => { const s = box.current; if (s?.past.length) put({ ...s, doc: s.past.at(-1), past: s.past.slice(0, -1), future: [s.doc, ...s.future], merge: null }); };
+  const redo = () => { const s = box.current; if (s?.future.length) put({ ...s, doc: s.future[0], past: [...s.past, s.doc], future: s.future.slice(1), merge: null }); };
 
-  // What is on the screen is also in the app's own folder. Nothing has to be saved by hand.
-  const saved = useRef(null);
-  useEffect(() => {
-    if (!doc || saved.current === doc) return;
-    const id = setTimeout(() => { saved.current = doc; window.api.save(doc).catch((e) => say(`Your work could not be saved: ${e.message}`, 'bad')); }, 250);
-    return () => clearTimeout(id);
-  }, [doc, say]);
-  useEffect(() => { document.title = doc ? `${doc.name} – DJ Light Shows` : 'DJ Light Shows'; }, [doc?.name]);
-
-  const begin = async (go) => {
-    const r = await attempt(go);
-    if (!r) return;
-    saved.current = r.doc;
-    setState({ doc: r.doc, base: r.base, past: [], future: [], merge: null });
-    setTab('lights'); setSongId(r.doc.songs[0]?.guid ?? null); setShowId(r.doc.shows[0]?.id ?? null);
-    setMessage(r.note ? { text: r.note, kind: 'info', id: 0 } : null);
+  const load = (r, to = 'songs') => {
+    player.stop();
+    put({ doc: r.doc, kept: r.doc, clean: r.dirty ? null : r.doc, saved: r.saved, about: r.about, past: [], future: [], merge: null, agreed: '' });
+    setOpen(null); setDrafts({}); setStageId(null); setPicking(null); setMessage(null); setWantAdd(false); setScreen(r.doc.lights.length ? to : 'stage'); setList({ text: '', filter: 'here', sort: 'title' });
+    if (r.notes?.length) say(r.notes[0]);
   };
-  const leave = async () => { player.stop(); if (saved.current !== doc && !(await attempt(async () => { await window.api.save(doc); return true; }))) return; setState(null); setMessage(null); };
+  // The last project opens again by itself.
+  useEffect(() => { (async () => { const r = await attempt(async () => { const { reopen } = await api.start(); return reopen ? api.openRecent(reopen) : null; }); if (r) load(r); setReady(true); })(); }, []);
 
-  // The song that belongs to the open screen, for playing and for its picture.
-  const show = doc?.shows.find((s) => s.id === showId) ?? doc?.shows[0], listed = doc?.songs.find((s) => s.guid === (tab === 'shows' ? show?.song : songId)) ?? (tab === 'songs' ? doc?.songs[0] : null) ?? null;
-  // A show that SoundSwitch made comes with its own tempo and length.
-  const [originals, setOriginals] = useState({}), hash = tab === 'shows' ? show?.from?.hash : undefined, original = hash ? originals[hash] : null;
-  useEffect(() => { if (hash && !originals[hash]) attempt(() => window.api.original(hash)).then((o) => o && setOriginals((all) => ({ ...all, [hash]: { ...o, ...timing(o.show) } }))); }, [hash, originals, attempt]);
-  const song = useMemo(() => (listed && original ? { ...listed, first: original.first, bpm: original.bpm, ms: Math.max(listed.ms, original.end) } : listed), [listed, original]);
-  const file = song?.mp3 ?? null, [audio, setAudio] = useState({ file: null });
-  useEffect(() => {
-    if (!file) return;
-    let current = true;
-    readAudio(file).then((data) => current && setAudio({ file, data }), (e) => { if (current) { setAudio({ file, failed: true }); say(e.message, 'bad'); } });
-    return () => { current = false; };
-  }, [file, say]);
-  const sound = audio.file === file ? audio.data ?? null : null, waiting = !!file && audio.file !== file;
-  const played = useMemo(() => song ?? (tab === 'shows' && show ? { guid: `none ${show.id}`, first: 0, bpm: 120, ms: 128000 } : null), [song, tab, show?.id]);
-  useEffect(() => { player.use(tab === 'songs' || tab === 'shows' ? played : null, sound); }, [played, sound, tab]);
-  const playing = useSyncExternalStore(useCallback((f) => player.subscribe(f), []), () => player.playing);
+  const tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
+  /** Hazers, lasers and so on that will run, as one short line. */
+  const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks)))];
 
-  useEffect(() => {
-    const key = (e) => {
-      const typing = e.target.matches('input:not([type=range]):not([type=checkbox]), textarea, select');
-      if (e.metaKey && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
-      if (e.key === ' ' && !typing && !e.target.matches('button, summary, input') && (tab === 'songs' || tab === 'shows')) { e.preventDefault(); player.toggle(); }
-    };
-    addEventListener('keydown', key);
-    return () => removeEventListener('keydown', key);
-  }, [undo, redo, tab]);
+  /** Writes into the location. Gives true when everything is saved. */
+  const save = async ({ go = null } = {}) => {
+    const s = box.current;
+    if (!s || busy) return false;
+    if (!go && s.about.saved && s.doc === s.clean) { say('Everything is saved already'); return true; }
+    const risky = runs(), key = risky.join();
+    if (key && key !== s.agreed && (await ask({ title: 'These will run', text: `${risky.join(', ')}. Only where you gave them a block.`, buttons: [[null, 'Cancel'], ['yes', 'Save', 'main']] })) !== 'yes') return false;
+    await flush().catch(() => {});
+    setBusy('Saving…');
+    try {
+      let r;
+      try { r = await (go ? go(s.doc) : api.save(s.doc)); } catch (e) {
+        if (e.code !== 'outside') throw e;
+        setBusy(null);
+        const a = await ask({ title: 'Changed by another program', text: 'The project is not as it was when you opened it.', more: '“Use mine” keeps a backup of the other version. “Reload it” throws your changes away.', buttons: [[null, 'Cancel'], ['load', 'Reload it', 'bad'], ['mine', 'Use mine', 'main']] });
+        if (a === 'load') { const again = await attempt(() => api.reload()); if (again) load(again); }
+        if (a !== 'mine') return false;
+        setBusy('Saving…'); r = await api.save(s.doc, { force: true });
+      }
+      if (!r) return false;
+      // Songs are where they were saved to, also in what can be undone.
+      const at = new Map(r.doc.songs.map((x) => [x.guid, x])), moved = (d) => ({ ...d, base: r.doc.base, name: r.doc.name, songs: d.songs.map((x) => (at.has(x.guid) ? { ...x, mp3: at.get(x.guid).mp3 } : x)) }), keep = !s.doc.removed.length;
+      put({ ...box.current, doc: r.doc, kept: r.doc, clean: r.doc, saved: r.doc, about: r.about, agreed: key, merge: null, past: keep ? s.past.map(moved) : [], future: [] });
+      say(r.unchanged ? 'Everything is saved already' : 'Saved');
+      return true;
+    } catch (e) { say(e.message, 'bad'); return false; } finally { setBusy(null); }
+  };
+  const saveAs = async () => { const name = await ask({ title: 'Save as', field: 'Name', value: doc.name, buttons: [[null, 'Cancel'], ['ok', 'Choose where…', 'main']] }); if (name) await save({ go: (d) => api.saveAs(d, name) }); };
+  /** Before something else opens: what about unsaved changes? Gives false when the person wants to stay. */
+  const settle = async () => {
+    const s = box.current;
+    if (!s) return true;
+    if (s.doc !== s.clean) {
+      const a = await ask({ title: 'Save your changes?', text: s.about.saved ? null : 'This project is not saved anywhere yet.', buttons: [[null, 'Cancel'], ['no', 'Don’t save', 'bad'], ['yes', 'Save', 'main']] });
+      if (!a) return false;
+      if (a === 'yes') return save();
+      clearTimeout(timer.current); s.kept = s.doc;
+      return (await attempt(async () => { await api.discard(); return true; })) ?? false;
+    }
+    await flush().catch(() => {});
+    return true;
+  };
+  const home = async () => { if (!(await settle())) return; player.stop(); setMessage(null); await attempt(() => api.close()); put(null); };
 
-  /** Puts a SoundSwitch show of the project on the timeline. */
-  const openOriginal = async (guid) => {
-    const there = doc.shows.find((s) => s.from?.guid === guid);
-    if (!there) {
-      const r = await attempt(() => window.api.openShow(doc, guid));
+  // Opening
+  const opened = async (go) => {
+    let r = await attempt(go);
+    if (r?.choose) { const { location, choose } = r, dir = await ask({ title: 'Which project?', list: choose.map((p) => [p.dir, p.name]) }); r = dir && await attempt(() => api.openProject(dir, location)); }
+    if (r?.none) { const { location } = r, name = await ask({ title: 'No project here yet', text: 'Make a new one for this music?', field: 'Name', value: 'My lights', buttons: [[null, 'Cancel'], ['ok', 'New project here', 'main']] }); r = name && await attempt(() => api.create(name, location)); }
+    if (r) load(r);
+  };
+  const openPlace = async () => { if (await settle()) await opened(() => api.open()); };
+  const openRecent = async (id) => { if (await settle()) await opened(() => api.openRecent(id)); };
+  const create = async () => { if (!(await settle())) return; const name = await ask({ title: 'New project', field: 'Name', value: 'My lights', buttons: [[null, 'Cancel'], ['ok', 'Start', 'main']] }); if (name) await opened(() => api.create(name)); };
+  const exportCopy = async () => {
+    setBusy('Copying…');
+    const r = await attempt(() => api.export(box.current.doc));
+    setBusy(null);
+    if (r) { const a = await ask({ title: 'Your copy is ready', steps: ['Open the copy. Put everything in it on the stick.', state.about.saved ? 'Your music is not in the copy. It has to be on the stick already.' : 'Plug the stick into the Denon.', 'On the Denon: Engine Lighting on, “Override Scripted Tracks” off.', 'Load a song and press play.'], text: runs().length ? `Will run: ${runs().join(', ')}.` : null, buttons: [['show', 'Show in Finder'], [null, 'Done', 'main']] }); if (a) attempt(() => api.reveal(r.out)); }
+  };
+  const restore = async () => {
+    const all = await attempt(() => api.backups());
+    if (!all) return;
+    if (!all.length) return say('There are no backups yet. Every save makes one');
+    const id = await ask({ title: 'Restore a backup', text: 'How it is now gets a backup too.', list: all.map((b) => [b.id, new Date(b.at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }), b.first ? 'Before the first save' : b.why === 'restore' ? 'Before restoring' : 'Before saving']) });
+    if (!id || (dirty && (await ask({ title: 'Restore anyway?', text: 'Your unsaved changes will be gone.', buttons: [[null, 'Cancel'], ['yes', 'Restore', 'main']] })) !== 'yes')) return;
+    clearTimeout(timer.current); setBusy('Restoring…');
+    const r = await attempt(() => api.restore(id));
+    setBusy(null);
+    if (r) { load(r); say('Restored'); }
+  };
+
+  // Songs and shows
+  const overlay = useMemo(() => overlayOf(state), [doc?.songs, doc?.shows, doc?.removed, state?.saved]);
+  const go = (to) => { if (to !== 'songs') player.stop(); setScreen(to); setWantAdd(false); };
+  const openSong = async (row) => {
+    const mine = doc.shows.find((s) => s.song && s.song === row.guid);
+    if (!mine && !drafts[row.guid]) {
+      const r = await attempt(() => api.openShow(doc, row.guid));
       if (!r) return;
-      change((d) => ({ ...d, songs: d.songs.some((s) => s.guid === guid) ? d.songs : [...d.songs, { ...r.song, listed: true }], shows: [...d.shows.map((s) => (s.song === guid ? { ...s, song: null } : s)), r.show] }));
-      setShowId(r.show.id);
-    } else { if (there.song !== guid) change((d) => ({ ...d, shows: d.shows.map((s) => (s.id === there.id ? { ...s, song: guid } : s.song === guid ? { ...s, song: null } : s)) })); setShowId(there.id); }
-    setTab('shows');
+      setDrafts((d) => ({ ...d, [row.guid]: r }));
+    }
+    setOpen(row.guid); setScreen('songs');
+  };
+  /** Makes a show for a song. `from` is another show that it starts with, `move`: that one gets the song instead of a copy. */
+  const make = async (row, from = null, move = false) => {
+    if (from?.from && row.guid !== from.from.guid) return say('A SoundSwitch show only fits its own song', 'bad');
+    if (row.state === 'show' && (await ask({ title: 'Replace its show?', text: `“${row.title}” has a show already.`, buttons: [[null, 'Cancel'], ['yes', 'Replace', 'main']] })) !== 'yes') return;
+    const got = await attempt(async () => {
+      let s = await api.song(row.key, overlayOf(box.current));
+      if (s.needsFile) { const file = await api.attach(null); if (!file) return null; const { needsFile, ...known } = s; s = { ...file, ...known }; }
+      if (from?.from) return { s, show: { ...from, song: s.guid } };
+      setBusy('Listening to the song…');
+      const known = s.listed && s.bpm > 0 ? { bpm: s.bpm, first: s.first } : null, audio = s.mp3 ? await readAudio(s.mp3) : null, found = audio ? await audio.listen(known) : null, beat = known ?? found?.beat ?? { bpm: 120, first: 1 }, ms = Math.round(s.ms || audio?.ms || 0), first = beat.first + (found?.shift ?? 0) * 60000 / beat.bpm;
+      if (!ms) throw new Error('The length of this song is not known. Find its file first');
+      const song = { ...s, bpm: beat.bpm, first: Math.max(1, Math.round(first)), ms, ...(known || found?.beat ? {} : { unclear: true }) }, last = (ms - song.first) * song.bpm / 60000;
+      const parts = from?.parts?.length ? fitParts(from.parts, last) : partsFrom(found, last);
+      return { s: song, show: from ? { ...structuredClone(from), ...(move ? {} : { id: newId(), name: song.title }), song: s.guid, parts, blocks: from.blocks.filter((b) => b.from < last).map((b) => ({ ...b, to: Math.min(b.to, last) })) } : { id: newId(), name: song.title, song: s.guid, parts, sure: found?.sure ?? false, blocks: [] } };
+    });
+    setBusy(null);
+    if (!got) return;
+    change((d) => ({ ...d, songs: [...d.songs.filter((x) => x.guid !== got.s.guid), got.s], shows: [...d.shows.filter((x) => x.song !== got.s.guid && x.id !== got.show.id), got.show] }));
+    setPicking(null); setDrafts((d) => { const { [got.s.guid]: _, ...rest } = d; return rest; }); setOpen(got.s.guid); setScreen('songs');
+  };
+  const remove = async (row) => {
+    if ((await ask({ title: 'Remove this show?', text: `“${row.title}” stays. A backup keeps the show.`, buttons: [[null, 'Cancel'], ['yes', 'Remove show', 'bad']] })) !== 'yes') return;
+    change((d) => ({ ...d, shows: d.shows.filter((s) => s.song !== row.guid), removed: row.saved && !d.removed.includes(row.guid) ? [...d.removed, row.guid] : d.removed }));
+    if (open === row.guid) setOpen(null);
+    say('Show removed. Undo brings it back');
+  };
+  const addSongs = async (files = null) => {
+    const r = await attempt(() => (files ? api.addFiles(files) : api.pickSongs()));
+    if (!r) return;
+    const fresh = r.songs.filter((s) => !doc.songs.some((x) => x.guid === s.guid));
+    if (fresh.length) change((d) => ({ ...d, songs: [...d.songs, ...fresh] }));
+    if (r.wrong.length) say(r.wrong.length === 1 ? r.wrong[0] : `${r.wrong.length} files are not MP3s and were left out`, 'bad'); else if (r.songs.length > 1) say(`${r.songs.length} songs added`);
+    setList({ text: r.songs.length === 1 ? r.songs[0].title : '', filter: 'here', sort: 'title' });
   };
 
-  const toast = <div className="toast-place" role="status">{message && <div key={message.id} className={`toast ${message.kind}`}><span>{message.text}</span><button onClick={() => setMessage(null)}>OK</button></div>}</div>;
-  if (!doc) return <><Start begin={begin} />{toast}</>;
+  const onMenu = useLatest((what) => {
+    const asking = !!document.querySelector('dialog[open]');
+    if (what === 'close') { if (!asking) settle().then((ok) => ok && api.leave()); return; }
+    if (asking || busy) return;
+    if (what === 'open') openPlace(); else if (what === 'new') create();
+    if (!box.current) return;
+    ({ save: () => save(), saveAs, export: exportCopy, restore, reveal: () => attempt(() => api.reveal()), undo, redo, songs: () => go('songs'), stage: () => go('stage'), live: () => go('live') })[what]?.();
+  });
+  useEffect(() => on('menu', onMenu), [onMenu]);
+  useKey((e) => {
+    if (!e.metaKey || e.altKey || e.ctrlKey) return;
+    const what = { s: e.shiftKey ? 'saveAs' : 'save', z: e.shiftKey ? 'redo' : 'undo', n: 'new', o: 'open', 1: 'songs', 2: 'stage', 3: 'live' }[e.key.toLowerCase()];
+    if (what) { e.preventDefault(); onMenu(what); }
+  });
 
-  const wrong = problems(doc.lights).length, tabs = [['lights', 'Lights', doc.lights.length], ['songs', 'Songs', doc.songs.length], ['shows', 'Shows', doc.shows.length], ['export', 'Put on the stick']];
-  const common = { original, openOriginal, doc, change, attempt, say, player, playing, song, sound, waiting, base: state.base, go: (to, id) => { if (to === 'shows' && id) setShowId(id); if (to === 'songs' && id) setSongId(id); setTab(to); } };
-  return (
-    <div className="shell">
-      <header className="bar">
-        <button className="quiet" onClick={leave}>‹ All projects</button>
-        <h1>{doc.name}</h1><span className="tag">{doc.base ? 'Opened project' : 'Made from scratch'}</span>
-        <nav aria-label="Steps"><ol>{tabs.map(([id, name, n]) => <li key={id}><button aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{name}{n !== undefined && <small>{n}</small>}{id === 'lights' && wrong > 0 && <b className="dot" title="Something is not right yet" />}</button></li>)}</ol></nav>
-        <div className="undo"><button onClick={undo} disabled={!state.past.length}>Undo</button><button onClick={redo} disabled={!state.future.length}>Redo</button></div>
-      </header>
-      <main>
-        {tab === 'lights' && <Lights {...common} />}
-        {tab === 'songs' && <Songs {...common} pick={setSongId} />}
-        {tab === 'shows' && <Shows {...common} show={show} pick={setShowId} />}
-        {tab === 'export' && <Export {...common} />}
-      </main>
-      {toast}
-    </div>
-  );
+  // Until something is moved, a project without a stage has a simple room.
+  const room = useMemo(() => (doc && !doc.stages.length ? defaultStage(doc.lights) : null), [doc?.lights, !doc?.stages.length]), stages = doc?.stages.length ? doc.stages : [room], stage = stages.find((s) => s?.id === stageId) ?? stages[0];
+  const extras = <>
+    {question && <Question {...question} />}
+    {busy && !question && <Sheet title={busy} close={() => {}}><div className="working" /></Sheet>}
+    <div className="toast-place" role="status">{message && <div key={message.id} className={`toast ${message.kind}`}><span>{message.text}</span><button className="icon" aria-label="Close" onClick={() => setMessage(null)}><Icon n="close" size={18} /></button></div>}</div>
+  </>;
+  if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent, attempt }} />}{extras}</>;
+
+  const wrong = problems(doc.lights).length > 0, show = open && (doc.shows.find((s) => s.song === open) ?? drafts[open]?.show), song = show && (doc.songs.find((s) => s.guid === open) ?? drafts[open]?.song);
+  const common = { doc, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
+  return <div className="shell">
+    <header>
+      <div className="place"><button className="icon" aria-label="All projects" title="All projects" onClick={home}><Icon n="back" /></button><span><b>{doc.name}</b><small title={state.about.location ?? undefined}>{state.about.location?.split('/').pop() ?? 'Not saved yet'}</small></span></div>
+      <nav aria-label="Main"><Choice label="Screen" value={screen} onChange={(v) => { if (v === 'songs' && screen === 'songs') setOpen(null); go(v); }} list={[['songs', 'Songs'], ['stage', <>Stage{wrong && <i className="dot" title="Something is not right yet" />}</>], ['live', 'Live']]} /></nav>
+      <div className="doing"><span className={`saved${dirty ? ' not' : ''}`} role="status">{dirty ? 'Unsaved changes' : 'Saved'}</span><button className="icon" aria-label="Undo" title="Undo" disabled={!state.past.length} onClick={undo}><Icon n="undo" /></button><button className="icon" aria-label="Redo" title="Redo" disabled={!state.future.length} onClick={redo}><Icon n="redo" /></button><button className="main" disabled={!dirty && state.about.saved} onClick={() => save()}>Save</button>
+        <button className="icon" aria-label="More" title="More" popoverTarget="more"><Icon n="more" /></button>
+        <div id="more" popover="auto" className="menu" onClick={(e) => e.currentTarget.hidePopover()}><button onClick={saveAs}>Save as…</button><button onClick={exportCopy}>Export a copy…</button><button onClick={restore}>Restore a backup…</button>{state.about.saved && <button onClick={() => attempt(() => api.reveal())}>Show in Finder</button>}</div></div>
+    </header>
+    <main>
+      {screen === 'songs' && (show && song ? <Song key={show.id} {...{ ...common, show, song, back: () => { player.stop(); setOpen(null); }, commit: () => { if (box.current.doc.shows.some((s) => s.song === open)) return (d) => d; const draft = drafts[open]; return (d) => ({ ...d, songs: d.songs.some((s) => s.guid === open) ? d.songs : [...d.songs, draft.song], shows: [...d.shows, draft.show], removed: d.removed.filter((g) => g !== open) }); } }} />
+        : <Songs {...{ ...common, overlay, list, setList, openSong, make, remove, addSongs, picking, setPicking }} />)}
+      {screen === 'stage' && <Stage key={stage.id} {...{ ...common, wantAdd }} />}
+      {screen === 'live' && <Live {...common} />}
+    </main>
+    {extras}
+  </div>;
+}
+
+/** One question at a time: a text, a name to type, or a list to choose from. */
+function Question({ title, text, more, field, value, list, steps, buttons = [[null, 'Cancel']], answer }) {
+  const [typed, setTyped] = useState(value ?? ''), sheet = <>
+    {text && <p>{text}</p>}
+    {steps && <ol className="steps">{steps.map((s) => <li key={s}>{s}</li>)}</ol>}
+    {field && <TextField label={field} value={typed} onChange={setTyped} autoFocus onFocus={(e) => e.target.select()} />}
+    {list && <ul className="choose">{list.map(([v, name, under]) => <li key={v}><button type="button" onClick={() => answer(v)}><b>{name}</b>{under && <small>{under}</small>}</button></li>)}</ul>}
+    {more && <p className="soft">{more}</p>}
+    <div className="foot">{buttons.map(([v, name, kind]) => <button key={name} type={kind === 'main' && field ? 'submit' : 'button'} autoFocus={kind === 'main' && !field} className={kind} disabled={!!field && kind === 'main' && !typed.trim()} onClick={kind === 'main' && field ? undefined : () => answer(v)}>{name}</button>)}</div></>;
+  return <Sheet title={title} close={() => answer(null)}>{field ? <form onSubmit={(e) => { e.preventDefault(); if (typed.trim()) answer(typed.trim()); }}>{sheet}</form> : sheet}</Sheet>;
 }
 
 createRoot(document.getElementById('app')).render(<App />);

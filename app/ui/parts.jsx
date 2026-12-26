@@ -1,29 +1,50 @@
 // Small things that several screens use.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export const newId = () => crypto.randomUUID();
+export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const time = (ms) => { const s = Math.max(0, ms) / 1000; return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
-export const range = (l) => (l.size > 1 ? `${l.address + 1}–${l.address + l.size}` : `${l.address + 1}`);
+export const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+export const typing = (e) => e.target.matches?.('input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select');
+/** The person asked the Mac for less movement: nothing flashes then. */
+export const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+const PATHS = {
+  play: 'M7 4.5v15l12.5-7.5z', pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z', plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', check: 'M9.6 17.4 4.4 12.2l1.7-1.7 3.5 3.5 8.3-8.3 1.7 1.7z', back: 'M14.8 5.2 8 12l6.8 6.8 1.6-1.6L11.2 12l5.2-5.2z', next: 'M9.2 5.2 7.6 6.8l5.2 5.2-5.2 5.2 1.6 1.6L16 12z',
+  close: 'm6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z', undo: 'M9 5 4 10l5 5v-3.6h4.5a3.3 3.3 0 0 1 0 6.6H9v2h4.5a5.3 5.3 0 0 0 0-10.6H9z', redo: 'm15 5 5 5-5 5v-3.6h-4.5a3.3 3.3 0 0 0 0 6.6H15v2h-4.5a5.3 5.3 0 0 1 0-10.6H15z',
+  missing: 'M11 5h2v9h-2zM11 16.5h2V19h-2z', none: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z', music: 'M9 5l10-2v12.5a2.8 2.8 0 1 1-2-2.6V7l-6 1.2V17.5a2.8 2.8 0 1 1-2-2.6z', more: 'M5 10.5h3v3H5zM10.5 10.5h3v3h-3zM16 10.5h3v3h-3z', folder: 'M3 6h7l2 2h9v11H3z', find: 'M10.5 4a6.5 6.5 0 0 1 5.2 10.4l4.3 4.2-1.4 1.4-4.3-4.2A6.5 6.5 0 1 1 10.5 4zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z',
+  full: 'M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z', bolt: 'M13 2 5 13.5h5L9 22l9-12.5h-5.5z',
+};
+export const Icon = ({ n, size = 20 }) => <svg className="ico" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={PATHS[n]} /></svg>;
 
 /** A number that can be typed freely. It counts when it makes sense, and jumps back when it does not. */
-export function NumberField({ label, value, min, max, step = 1, onChange, suffix, className }) {
+export function NumberField({ label, value, min, max, step = 1, onChange, suffix, className, hidden = false }) {
   const [text, setText] = useState(null), shown = text ?? String(value);
   const take = (t) => { const n = Number(t.replace(',', '.')); if (t.trim() && Number.isFinite(n) && n >= min && n <= max && (step < 1 || Number.isInteger(n))) onChange(n); };
   return (
-    <label className={`field ${className ?? ''}`}><span>{label}</span>
-      <span className="with-suffix"><input inputMode="decimal" value={shown} onChange={(e) => { setText(e.target.value); take(e.target.value); }} onBlur={() => setText(null)}
-        onKeyDown={(e) => { const d = { ArrowUp: step < 1 ? 0.1 : 1, ArrowDown: step < 1 ? -0.1 : -1 }[e.key]; if (d) { e.preventDefault(); setText(null); onChange(Math.min(max, Math.max(min, Math.round((value + d) * 1000) / 1000))); } }} />{suffix && <i>{suffix}</i>}</span>
+    <label className={`field ${className ?? ''}`}>{!hidden && <span>{label}</span>}
+      <span className="with-suffix"><input inputMode="decimal" aria-label={hidden ? label : undefined} value={shown} onChange={(e) => { setText(e.target.value); take(e.target.value); }} onBlur={() => setText(null)}
+        onKeyDown={(e) => { const size = step < 1 ? Math.max(step, 0.1) : 1, d = { ArrowUp: size, ArrowDown: -size }[e.key]; if (d) { e.preventDefault(); setText(null); onChange(clamp(Math.round((value + d) * 1000) / 1000, min, max)); } }} />{suffix && <i>{suffix}</i>}</span>
     </label>
   );
 }
+export const TextField = ({ label, value, onChange, className, ...rest }) => <label className={`field ${className ?? ''}`}><span>{label}</span><input value={value} onChange={(e) => onChange(e.target.value)} {...rest} /></label>;
+export const Slider = ({ label, value, unit = '%', min = 0, max = 100, step = 5, onChange, text }) => <label className="field"><span>{label}<i>{text ?? `${value}${unit}`}</i></span><input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} /></label>;
+/** Buttons of which one is chosen. `list` is [[value, name]]. */
+export const Choice = ({ label, value, onChange, list, small }) => <span className={`seg${small ? ' small' : ''}`} role="group" aria-label={label}>{list.map(([v, name]) => <button key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{name}</button>)}</span>;
 
-export function TextField({ label, value, onChange, className, ...rest }) {
-  return <label className={`field ${className ?? ''}`}><span>{label}</span><input value={value} onChange={(e) => onChange(e.target.value)} {...rest} /></label>;
+/** A window in the window. Escape and a click beside it close it. */
+export function Sheet({ title, close, children, wide }) {
+  const box = useRef(null);
+  useEffect(() => { const d = box.current; d.showModal(); return () => d.close(); }, []);
+  return <dialog ref={box} className={wide ? 'wide' : undefined} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} onPointerDown={(e) => { if (e.target === box.current) close(); }}><div><h2>{title}</h2>{children}</div></dialog>;
 }
 
-export const Note = ({ kind = 'info', children }) => <p className={`note ${kind}`}>{children}</p>;
+/** The latest version of a function, so that listeners do not have to be renewed. */
+export function useLatest(f) { const r = useRef(f); r.current = f; return useCallback((...a) => r.current(...a), []); }
+export function useKey(go) { const f = useLatest(go); useEffect(() => { addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [f]); }
 
-/** Calls `draw` on every frame while the player runs, and once whenever something it uses changes. */
+/** Calls `draw` with the place in the song: on every frame while it plays, and once whenever something changes. */
 export function useFrame(player, draw) {
   const latest = useRef(draw);
   latest.current = draw;
@@ -38,46 +59,25 @@ export function useFrame(player, draw) {
   }, [player]);
 }
 
-/** Which part of a wide area is visible, so that only that is drawn. */
-export function useView(ref) {
-  const [view, set] = useState({ left: 0, width: 800 });
-  useEffect(() => {
-    const el = ref.current, look = () => set({ left: el.scrollLeft, width: el.clientWidth }), size = new ResizeObserver(look);
-    el.addEventListener('scroll', look, { passive: true });
-    size.observe(el);
-    return () => { el.removeEventListener('scroll', look); size.disconnect(); };
-  }, [ref]);
-  return view;
-}
-
-/** The song as a picture, with lines for beats and bars. `pxPerMs` is the zoom, `left` where the visible part starts. */
-export function Wave({ audio, song, pxPerMs, left, width, height }) {
-  const ref = useRef(null);
+/** A canvas that draws again whenever its size or `deps` change. */
+export function Canvas({ draw, deps, className, height }) {
+  const ref = useRef(null), f = useRef(draw);
+  f.current = draw;
   useLayoutEffect(() => {
-    const c = ref.current, k = devicePixelRatio;
-    c.width = Math.max(1, width * k); c.height = height * k;
-    const g = c.getContext('2d');
-    g.scale(k, k);
-    if (audio) {
-      g.fillStyle = '#5b8def';
-      for (let x = 0; x < width; x++) {
-        const from = Math.floor((left + x) / pxPerMs / audio.step), to = Math.max(from + 1, Math.floor((left + x + 1) / pxPerMs / audio.step));
-        let top = 0;
-        for (let i = Math.max(0, from); i < to && i < audio.peaks.length; i++) top = Math.max(top, audio.peaks[i]);
-        const h = top * (height - 4);
-        if (h > 0) g.fillRect(x, (height - h) / 2, 1, h);
-      }
-    }
-    if (song.bpm > 0) {
-      const beat = 60000 / song.bpm, px = beat * pxPerMs, start = Math.max(0, Math.floor((left / pxPerMs - song.first) / beat)), end = Math.min(song.ms, (left + width) / pxPerMs);
-      for (let i = start; song.first + i * beat <= end; i++) {
-        const bar = i % 4 === 0;
-        if (!bar && px < 7) continue;
-        if (bar && px * 4 < 7 && i % 16) continue;
-        g.fillStyle = bar ? 'rgba(255,255,255,.75)' : 'rgba(255,255,255,.28)';
-        g.fillRect(Math.round((song.first + i * beat) * pxPerMs - left), 0, 1, height);
-      }
-    }
-  }, [audio, song.bpm, song.first, song.ms, pxPerMs, left, width, height]);
-  return <canvas ref={ref} className="wave" style={{ width, height }} aria-hidden="true" />;
+    const c = ref.current, go = () => { const k = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; c.width = Math.max(1, w * k); c.height = Math.max(1, h * k); const g = c.getContext('2d'); g.scale(k, k); f.current(g, w, h); }, size = new ResizeObserver(go);
+    size.observe(c); go();
+    return () => size.disconnect();
+  }, deps);
+  return <canvas ref={ref} className={className} style={{ height }} aria-hidden="true" />;
 }
+/** The loudness of a stretch of the song. */
+export const Wave = ({ audio, from, to, colour, height }) => <Canvas className="wave" height={height} deps={[audio, from, to, colour]} draw={(g, w, h) => {
+  g.fillStyle = colour ?? '#8d8d99';
+  for (let x = 0; x < w; x += 2) {
+    const a = from + x / w * (to - from), b = from + (x + 2) / w * (to - from);
+    let top = 0;
+    if (audio) for (let i = Math.max(0, Math.floor(a / audio.step)), n = Math.max(i + 1, Math.floor(b / audio.step)); i < n && i < audio.peaks.length; i++) top = Math.max(top, audio.peaks[i]);
+    const v = Math.max(2, top * (h - 2));
+    g.fillRect(x, (h - v) / 2, 1.5, v);
+  }
+}} />;
