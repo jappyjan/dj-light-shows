@@ -1,7 +1,10 @@
 node_modules/
-logs/
-dist/
 out/
-local/
-dad-stick-original/
 .DS_Store
+
+# Real sticks, music and shows. Never commit these.
+local/
+*.mp3
+*.ssproj/
+*.ssfile
+*.bin

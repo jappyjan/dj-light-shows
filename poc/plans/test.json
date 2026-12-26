@@ -1,0 +1,9 @@
+{
+  "about": "Impossible to miss: is our own show really playing?",
+  "parts": [
+    { "bars": [1, 8], "colours": ["red"], "move": "pulse" },
+    { "bars": [9, 16], "colours": ["blue"], "move": "on" },
+    { "bars": [17, 24], "colours": ["green"], "move": "chase" },
+    { "bars": [25, 32], "colours": ["red", "blue"], "move": "pulse" }
+  ]
+}

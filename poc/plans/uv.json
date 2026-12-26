@@ -1,0 +1,9 @@
+{
+  "about": "For a UV light that can only be on or off: 2 bars on, 2 off, 1 on, 1 off, then on and off with the beat. Again every 8 bars.",
+  "repeat": 8,
+  "parts": [
+    { "bars": [1, 2], "colours": ["uv"], "move": "on" },
+    { "bars": [5, 5], "colours": ["uv"], "move": "on" },
+    { "bars": [7, 8], "colours": ["uv"], "move": "blink" }
+  ]
+}

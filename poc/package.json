@@ -1,0 +1,1 @@
+{ "name": "show-files", "version": "0.1.0", "private": true, "type": "module", "engines": { "node": ">=22.18" }, "scripts": { "start": "node make-show.js", "test": "node --test" } }
