@@ -17,25 +17,50 @@ npm start
 
 ## What it does
 
-1. **Start from scratch or open a SoundSwitch project.** Both use the same screens.
-2. **Lights:** name lights and other things, set the first channel, say what every channel does. Moving lights get positions here.
-3. **Songs:** add an MP3 or take a song from the opened project. Tempo and first beat are found automatically and can be corrected.
-4. **Shows:** draw blocks for every light on a timeline that follows the beat: brightness, colours, blink, pulse, fades, strobe. "+" beside a
-   light opens its position, movement and other channels.
-   Shows that SoundSwitch made open on the same timeline. They come in parts of 8 bars that can be moved, cut, recoloured or replaced.
+1. **Open a location** (a USB stick, a music folder or a SoundSwitch project) **or start a new project.** The app opens the last one again.
+2. **Songs:** first the songs that are really there, and all that have a show. "All" is the whole song list. Every song says whether it has a
+   show, has none, or misses its file.
 
-   ![A show from SoundSwitch](../docs/pictures/opened-show.png)
+   ![Songs](../docs/pictures/songs.png)
 
-5. **Put on the stick:** makes a folder that is copied onto the stick.
+3. **Stage:** say what light you have, how many, and which number to set on them. The app finds free numbers. Then click where they hang. Truss,
+   stands, T-bars, desk, speakers and more can be added, from the front and from above. A project can have several stages.
 
-Work is saved by itself in the app's own folder. An opened project is only read. The export is a complete copy, and every file and every
-light that was not changed stays as it was, byte for byte.
+   ![Several lights at once](../docs/pictures/copies.png)
+   ![Front and top view](../docs/pictures/stage.png)
+
+4. **A show:** the app finds the parts of the song. Pick a look for every part, or let "Do it for me" pick them.
+
+   ![A look for every part](../docs/pictures/look.png)
+
+   Under "Beats", draw effects for all lights or for one light, on whole, half or quarter beats, and repeat them. The picture on top is made
+   from what will really be saved. Shows from SoundSwitch open in the same grid. Tempo, first beat, positions and relays are under "Details".
+
+   ![Effects on beats](../docs/pictures/show.png)
+
+5. **Live:** see on your own stage what the player tells the lights right now. The Mac and the player have to be in the same network, with
+   "Broadcast Art-Net" on in the Engine Lighting preferences of the player. The app only listens.
+
+   ![Live](../docs/pictures/live.png)
+
+## Saving and backups
+
+**Save** (Cmd+S) writes into the opened location, and only the files that changed. Before that the app copies what it replaces to
+`~/Library/Application Support/DJ Light Shows/backups/` on the Mac. It keeps the first backup of every project for good, and the latest 20.
+"Restore a backup" in the menu puts one back, byte for byte.
+
+- Work that is not saved yet stays in the app, also after a crash or without the stick.
+- If something goes wrong halfway, everything is put back. If the app is stopped halfway, this happens when the project is opened again.
+- If another program changed the project in the meantime, the app asks before it writes.
+- A song in the location gets its ID in its tag, and the sound stays the same. A song from elsewhere is copied into the location.
+- Stages, parts, looks and beat effects go into `<project name>.djlights/`, beside the project and never inside it.
+- "Export a copy" makes a complete copy of the project in another folder.
 
 ## Safety
 
 Everything can be used, also hazers, smoke machines and lasers. They only run where you give them a block of their own, never because all
-other lights are on. In a show that SoundSwitch made they keep doing what they did there. Which lights are treated this way goes by what a
-channel does and by names such as "Hazer" or "Laser", so call things what they are. The app says before the export if one of them will run.
+other lights are on, and never because of a look or a pattern. In a show that SoundSwitch made they keep doing what they did there. Which lights are treated this way goes by what a
+channel does and by names such as "Hazer" or "Laser", so call things what they are. The app says before saving if one of them will run.
 For a first test unplug them anyway.
 
 ## Tried on a Denon
@@ -44,6 +69,11 @@ For a first test unplug them anyway.
 |---|---|
 | A new song with an on/off show in an existing project | yes, the app writes the same bytes as the proof of concept |
 | A project made completely from scratch | not yet |
+| Saving straight into the project on the stick, with a `.djlights` folder beside it | not yet |
+| An ID added to a song that was in the list without one | not yet |
+| Looks, beat effects and patterns | not yet |
+| The Live view with a real player | not yet, only with a made-up sender |
+| Opening a saved project in SoundSwitch again | not yet |
 | Changed or added lights in an existing project | not yet |
 | Shows from SoundSwitch that were changed in the app | not yet |
 | Colours, pulse, swell, fades, strobe and brightness | not yet |
@@ -54,9 +84,10 @@ For a first test unplug them anyway.
 
 - DMX universes other than the first.
 - New lights with several parts, such as a bar with two moving heads. In an opened project they can be used, renamed and moved.
-- Seeing positions, movement and strobe while a song plays in the app. The lamps show brightness and colour.
 - New lights in shows that SoundSwitch made. They work in new shows.
-- Songs whose tempo changes: a new show follows the first tempo only, and such a SoundSwitch show cannot be opened. It is kept as it is.
+- Songs whose tempo changes: a new show follows the first tempo only, and such a SoundSwitch show cannot be edited. It is kept as it is.
+- New shows for songs that are not MP3 files.
+- More than one SoundSwitch venue: the app uses the one with lights in it.
 - More than four relay, hazer, laser or other channels in one light. Split it into two.
 
 ## How it is made
@@ -66,12 +97,15 @@ Electron, because the code of the proof of concept in [`poc/`](../poc/) runs in 
 | Where | What |
 |---|---|
 | `core/` | Everything about files and shows, without a window. `project.js` is the way in |
-| `main/` | Opens and saves files |
+| `core/location.js`, `saving.js` | Finds projects, saves with backups, puts them back |
+| `core/library.js`, `structure.js` | The song list, and the parts of a song |
+| `core/stage.js`, `picture.js`, `dmx.js`, `artnet.js` | The stage, and what light data means on it |
+| `main/` | Opens and saves files, listens to the player |
 | `ui/` | The window. It never touches files itself |
 | `tools/make-test-stick.js` | Makes a small test stick from scratch, without the app |
 
 ```
-npm test         # needs nothing else. Compares with real sticks when they are in ../local
+npm test         # made-up data only. With DJ_LOCAL=<folder with real sticks> it also compares with those, and never writes to them
 npm run walk     # goes through the whole app like a person and takes pictures. Needs ffmpeg
 ```
 
