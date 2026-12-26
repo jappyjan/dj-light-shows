@@ -113,4 +113,6 @@ npm test         # made-up data only. With DJ_LOCAL=<folder with real sticks> it
 npm run walk     # goes through the whole app like a person and takes pictures. Needs ffmpeg
 ```
 
-Parts of the file formats come from [ss-designer](https://github.com/novoapro/ss-designer) (MIT), see `../poc/vendor/`.
+Parts of the file formats come from [ss-designer](https://github.com/novoapro/ss-designer) (MIT), see `../poc/vendor/`. `core/loops.js` and parts of
+`core/setup-format.js` follow its code too, so its licence has to stay even if that folder goes one day. The build puts it and the
+licences of the bundled packages into `licenses.txt`, inside the app under `Contents/Resources`.
