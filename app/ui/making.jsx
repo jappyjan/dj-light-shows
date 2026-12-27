@@ -1,5 +1,5 @@
 // A device of your own, step by step: its name, what the channels do, and what their values look like. A simple light needs only the first two.
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { valueFor, whyNot } from '../core/device.js';
 import { meaning } from '../core/dmx.js';
 import { addPart, asLight, copyMode, copyOf, copyPart, copyRun, deviceFromLight, LOOKS_LIKE, movePart, newDevice, newMode, nextRange, patch, removePart, resize, rowsOf, setDoes, setFine, setWhat, toPart, tryValues, wrongRanges } from '../core/making.js';
@@ -17,13 +17,22 @@ const SHAPES = Object.keys(GOBOS);
 export function MakeDevice({ start = {}, for_ = null, close, done }) {
   const [device, setDevice] = useState(() => start.device ?? (start.light ? deviceFromLight(start.light, newId()) : newDevice(newId(), { name: start.name })));
   const [step, setStep] = useState(start.device ? 'channels' : 'name'), [modeAt, setModeAt] = useState(0), [at, setAt] = useState(null), [part, setPart] = useState(0), [past, setPast] = useState([]), [wrong, setWrong] = useState(null), [leaving, setLeaving] = useState(false), [busy, setBusy] = useState(false), last = useRef(null);
-  const [big, setBig] = useState(device.modes.length > 1 || device.modes[0].parts.length > 1), fixed = !!start.device;
+  const first = useRef(device), [big, setBig] = useState(device.modes.length > 1 || device.modes[0].parts.length > 1), fixed = !!start.device;
   const mode = device.modes[modeAt] ?? device.modes[0], faulty = useMemo(() => faultOf(device), [device]);
   /** Typing into one field is one step back. */
   const put = (next, merge = null) => { if (!merge || last.current !== merge) setPast((p) => [...p.slice(-60), { device, modeAt, part }]); last.current = merge; setDevice(next); setWrong(null); };
   const back = () => { const p = past.at(-1); if (!p) return; last.current = null; setPast(past.slice(0, -1)); setDevice(p.device); setModeAt(p.modeAt); setPart(p.part); if (at !== null && at >= p.device.modes[p.modeAt].size) setAt(null); };
   const setMode = (make, merge) => put({ ...device, modes: device.modes.map((m, i) => (i === modeAt ? make(m) : m)) }, merge);
-  const leave = () => { if (past.length) setLeaving(true); else close(); };
+  /** While a number is typed, every key counts from what was there before: on the way from 10 to 12 it is 1 for a moment. */
+  const setSize = (n, merge) => { const from = last.current === merge && past.length ? past.at(-1).device : device; put({ ...device, modes: device.modes.map((m, i) => (i === modeAt ? resize(from.modes[i], n) : m)) }, merge); };
+  // The keyboard goes along to the next page of this window, and back to where it was.
+  const seen = useRef({ step, at, leaving });
+  useEffect(() => {
+    const was = seen.current, box = [...document.querySelectorAll('dialog[open]')].at(-1), to = (what) => box?.querySelector(what)?.focus();
+    seen.current = { step, at, leaving };
+    if (leaving && !was.leaving) to('.foot button'); else if (was.leaving && !leaving) to('.foot .leave-it'); else if (at !== was.at) to(at === null ? `[aria-label="Values of channel ${was.at + 1}"]` : '.making-main input, .making-main button'); else if (step !== was.step) to(step === 'channels' ? '.making-table select' : 'input');
+  }, [step, at, leaving]);
+  const leave = () => { if (device !== first.current) setLeaving(true); else close(); };
   const save = async () => { setBusy(true); try { await done(await api.keepDevice(device, for_)); } catch (e) { setWrong(e.message); setBusy(false); } };
   const begin = async (d) => { const whole = await api.wholeDevice(d.id); put(copyOf(whole, newId())); setModeAt(0); setPart(0); setBig(whole.modes.length > 1 || whole.modes[0].parts.length > 1); setStep('name'); };
 
@@ -31,11 +40,11 @@ export function MakeDevice({ start = {}, for_ = null, close, done }) {
   const saving = <button className={step === 'name' ? undefined : 'main'} disabled={!!faulty || busy} onClick={save}>{fixed ? 'Save' : 'Save device'}</button>, names = <div className="exact"><TextField label="Name" value={device.name} maxLength={80} onChange={(name) => put({ ...device, name }, 'name')} /><TextField label="Maker, if you like" value={device.maker} maxLength={80} onChange={(maker) => put({ ...device, maker }, 'maker')} /></div>;
 
   if (step === 'name') return <Sheet title="Your own device" close={leave}>
-    {names}
-    {device.modes.length === 1 ? <NumberField label="How many channels" value={mode.size} min={1} max={512} onChange={(n) => setMode((m) => resize(m, n), 'size')} /> : <p className="soft">{count(device.modes.length, 'mode')}: {device.modes.map((m) => m.name).join(', ')}</p>}
-    <p className="soft">It is in the manual, or in the menu of the light.</p>
+    <div onKeyDown={(e) => { if (e.key === 'Enter' && device.name.trim()) { e.preventDefault(); setStep('channels'); } }}>{names}</div>
+    {device.modes.length === 1 ? <NumberField label="How many channels" value={mode.size} min={1} max={512} onChange={(n) => setSize(n, 'size')} /> : <p className="soft">{count(device.modes.length, 'mode')}: {device.modes.map((m) => m.name).join(', ')}</p>}
+    {device.modes.length === 1 && <p className="soft">It is in the manual, or in the menu of the light.</p>}
     {!start.light && <button onClick={() => setStep('begin')}><Icon n="find" size={16} />Begin with a similar device…</button>}
-    {foot(<><button onClick={leave}>Cancel</button><button className="main" disabled={!device.name.trim()} onClick={() => setStep('channels')}>Next</button></>)}
+    {foot(<><button className="leave-it" onClick={leave}>Cancel</button><button className="main" disabled={!device.name.trim()} onClick={() => setStep('channels')}>Next</button></>)}
   </Sheet>;
   if (step === 'begin') return <Sheet title="Which one is similar?" close={leave}><DeviceSearch put={begin} none={<p>Nothing found.</p>} />{foot(<button onClick={() => setStep('name')}>Back</button>)}</Sheet>;
 
@@ -43,15 +52,15 @@ export function MakeDevice({ start = {}, for_ = null, close, done }) {
   return <Sheet className="maker" title={c ? `${device.name}: channel ${at + 1}, ${c.name}` : device.name || 'Your own device'} close={leave}>
     <div className="making">{c ? <Values key={`${modeAt} ${at}`} {...{ mode, c, setMode, back: () => setAt(null) }} />
       : <><div className="making-main">
-        {fixed && names}
-        {big && <Modes {...{ device, put, modeAt, setModeAt: (i) => { setModeAt(i); setPart(0); }, mode, setMode }} />}
+        {fixed && names}{fixed && !big && <NumberField label="How many channels" value={mode.size} min={1} max={512} onChange={(n) => setSize(n, 'size')} />}
+        {big && <Modes {...{ device, put, modeAt, setModeAt: (i) => { setModeAt(i); setPart(0); }, mode, setMode, setSize }} />}
         {big && <Parts {...{ mode, setMode, part, setPart }} />}
         <Table {...{ mode, setMode, part, big, open: setAt }} />
         <div className="line">{!big && <><button disabled={mode.size >= 512} onClick={() => setMode((m) => resize(m, m.size + 1))}><Icon n="plus" size={16} />Channel</button><button onClick={() => setBig(true)}>It has several parts or modes</button></>}</div>
         <CopyRun {...{ mode, setMode }} />
       </div><Preview mode={mode} /></>}</div>
-    {(wrong ?? faulty) && <p className={wrong ? 'wrong' : 'soft'} role="status">{wrong ?? faulty}</p>}{!faulty && whyNot(mode) && <p className="soft">{mode.name} can say what a light is, but a new light cannot be added with it: {whyNot(mode)}.</p>}
-    {foot(c ? <button className="main" onClick={() => setAt(null)}>Back to the channels</button> : <>{!fixed && <button onClick={() => setStep('name')}>Back</button>}<button onClick={leave}>Cancel</button>{saving}</>)}
+    {(wrong ?? faulty) && <p className={wrong ? 'wrong' : 'soft'} role="status">{wrong ?? faulty}</p>}{!faulty && whyNot(mode) && <p className="soft">You can choose “{mode.name}” for a light that is already there, but not add a new light with it: {whyNot(mode)}.</p>}
+    {foot(c ? <button className="main" onClick={() => setAt(null)}>Back to the channels</button> : <>{!fixed && <button onClick={() => setStep('name')}>Back</button>}<button className="leave-it" onClick={leave}>Cancel</button>{saving}</>)}
   </Sheet>;
 }
 /** What is still missing, in words, or null. */
@@ -73,11 +82,11 @@ function Preview({ mode, at = null, value = 0, children }) {
   return <aside className="making-side"><div className="making-stage">{it ? <StageView stage={stage} lights={[it.light]} means={it.means} frame={() => meaning(values, [it.light], it.means)} running zoom={it.light.parts.length > 1 ? 1.5 : 1.3} label="Preview" /> : <p className="soft">Here you see the device.</p>}</div>{children}</aside>;
 }
 
-function Modes({ device, put, modeAt, setModeAt, mode, setMode }) {
+function Modes({ device, put, modeAt, setModeAt, mode, setMode, setSize }) {
   const names = device.modes.map((m) => m.name), add = (m) => { put({ ...device, modes: [...device.modes, m] }); setModeAt(device.modes.length); };
   const fresh = () => { let m = newMode(mode.size), n = 2; while (names.includes(m.name)) m = newMode(mode.size, `Mode ${n++}`); add(m); };
   return <section><div className="line"><h3>Modes</h3><Choice small label="Mode" value={modeAt} onChange={setModeAt} list={names.map((n, i) => [i, n || 'No name'])} /><button onClick={() => add(copyMode(mode, names))}>Copy mode</button><button onClick={fresh}><Icon n="plus" size={16} />Mode</button>{names.length > 1 && <button className="bad" onClick={() => { put({ ...device, modes: device.modes.toSpliced(modeAt, 1) }); setModeAt(Math.max(0, modeAt - 1)); }}>Remove</button>}</div>
-    <div className="exact"><TextField label="Name of the mode" value={mode.name} maxLength={80} onChange={(name) => setMode((m) => ({ ...m, name }), `mode ${modeAt}`)} /><NumberField label="Channels" value={mode.size} min={1} max={512} onChange={(n) => setMode((m) => resize(m, n), `size ${modeAt}`)} /></div></section>;
+    <div className="exact"><TextField label="Name of the mode" value={mode.name} maxLength={80} onChange={(name) => setMode((m) => ({ ...m, name }), `mode ${modeAt}`)} /><NumberField label="Channels" value={mode.size} min={1} max={512} onChange={(n) => setSize(n, `size ${modeAt}`)} /></div></section>;
 }
 function Parts({ mode, setMode, part, setPart }) {
   const p = mode.parts[part] ?? mode.parts[0], i = mode.parts.indexOf(p), used = p.channels.length;
@@ -99,22 +108,25 @@ function Table({ mode, setMode, part, big, open }) {
         <optgroup label="Makes another one finer">{r.fineOf && <option value={`fine ${r.fineOf.at}`}>Fine for {r.fineOf.at + 1}, {r.fineOf.name}</option>}{halves(r.at).map((x) => <option key={x.at} value={`fine ${x.at}`}>Fine for {x.at + 1}, {x.channel.name}</option>)}</optgroup></select></td>
       <td>{c && <input aria-label={`Name of channel ${n}`} value={c.name} maxLength={80} onChange={(e) => setMode((m) => patch(m, r.at, { name: e.target.value }), `name ${r.at}`)} />}</td>
       {several && <td>{c && <select aria-label={`Part of channel ${n}`} value={r.part} onChange={(e) => setMode((m) => toPart(m, r.at, Number(e.target.value)))}>{mode.parts.map((p, i) => <option key={i} value={i}>{p.name}</option>)}</select>}</td>}
-      <td>{c && <button aria-label={`Values of channel ${n}`} onClick={() => open(r.at)}>{c.ranges.length ? <><span className="marks">{c.ranges.filter((x) => x.colours || x.shape).slice(0, 4).map((x, i) => <Mark key={i} r={x} />)}</span>{c.ranges.length}</> : 'Add…'}</button>}</td></tr>;
+      <td>{c && <button aria-label={`Values of channel ${n}`} onClick={() => open(r.at)}>{c.ranges.length ? <><span className="marks">{c.ranges.filter((x) => x.colours || x.shape).slice(0, 3).map((x, i) => <Mark key={i} r={x} />)}</span>{c.ranges.length}</> : 'Add…'}</button>}</td></tr>;
   })}</tbody></table>;
 }
 /** Channels that come again somewhere else are typed only once. */
 function CopyRun({ mode, setMode }) {
   const [[from, to, onto], setRun] = useState([1, Math.min(mode.size, 4), Math.min(512, mode.size + 1)]), set = (i, n) => setRun((r) => r.with(i, n)), fits = to >= from && onto + to - from <= 512;
-  return <details><summary>Copy channels</summary><div className="line run"><NumberField label="From" value={from} min={1} max={mode.size} onChange={(n) => set(0, n)} /><NumberField label="To" value={to} min={1} max={mode.size} onChange={(n) => set(1, n)} /><NumberField label="So that they begin at" value={onto} min={1} max={512} onChange={(n) => set(2, n)} /><button disabled={!fits || onto === from} onClick={() => setMode((m) => copyRun(m, from - 1, to - 1, onto - 1))}>Copy</button></div><p className="soft">With their names and values. What was there before goes away.</p></details>;
+  return <details><summary>Copy channels</summary><div className="line run"><NumberField label="From" value={from} min={1} max={mode.size} onChange={(n) => set(0, n)} /><NumberField label="To" value={to} min={1} max={mode.size} onChange={(n) => set(1, n)} /><NumberField label="So that they begin at" value={onto} min={1} max={512} onChange={(n) => set(2, n)} /><button disabled={!fits || onto === from} onClick={() => { setMode((m) => copyRun(m, from - 1, to - 1, onto - 1)); /* Once more goes behind it. */ set(2, Math.min(512, onto + to - from + 1)); }}>Copy</button></div><p className="soft">With their names and values. What was there before goes away.</p></details>;
 }
 
 /** What the values of one channel do, and how that looks. */
 function Values({ mode, c, setMode }) {
   const [chosen, setChosen] = useState(0), [tried, setTried] = useState(() => (c.ranges[0] ? valueFor(c.ranges[0]) : 255)), [picking, setPicking] = useState(null), wrong = wrongRanges(c.ranges), others = rowsOf(mode).filter((r) => r.channel && r.at !== c.at && r.channel.ranges.length);
   const set = (ranges, merge) => setMode((m) => patch(m, c.at, { ranges }), merge && `${c.at} ${merge}`), change = (i, r, merge) => { set(c.ranges.with(i, r), merge && `${i} ${merge}`); }, look = (i, r = c.ranges[i]) => { setChosen(i); if (r) setTried(r.speed ? Math.round(r.from + (r.to - r.from) * (r.speed === -1 ? 0.4 : 0.6)) : (r.from + r.to) >> 1); };
-  const add = () => { const r = nextRange(c, SHAPES.filter((s) => s !== 'any')); if (r) { set([...c.ranges, r]); look(c.ranges.length, r); } }, end = c.ranges.at(-1)?.to ?? -1, now = c.ranges.find((r) => r.from <= tried && tried <= r.to);
+  // A new line gets the keyboard. When the one that had it went away, the last line does.
+  const list = useRef(null), before = useRef(c.ranges.length), added = useRef(false);
+  useEffect(() => { const n = c.ranges.length, lost = document.activeElement === document.body || document.activeElement?.matches('dialog'); if (added.current || (n < before.current && lost)) list.current.querySelector('li:last-child input')?.focus(); before.current = n; added.current = false; }, [c.ranges.length]);
+  const add = () => { const r = nextRange(c, SHAPES.filter((s) => s !== 'any')); if (r) { added.current = true; set([...c.ranges, r]); look(c.ranges.length, r); } }, end = c.ranges.at(-1)?.to ?? -1, now = c.ranges.find((r) => r.from <= tried && tried <= r.to);
   return <><div className="making-main"><p className="soft">The manual has a table with values, such as “10 to 19: Gobo 3”. You can leave this out: then the light works, and the picture is simpler.</p>
-    <ul className="values">{c.ranges.map((r, i) => { const has = LOOKS_LIKE[r.what].slice(1); return <li key={i} className={i === chosen ? 'on' : undefined} onFocus={() => { if (i !== chosen) { look(i); setPicking(null); } }}>
+    <ul className="values" ref={list}>{c.ranges.map((r, i) => { const has = LOOKS_LIKE[r.what].slice(1); return <li key={i} className={i === chosen ? 'on' : undefined} onFocus={() => { if (i !== chosen) { look(i); setPicking(null); } }}>
       <div className="value"><NumberField hidden label={`First value of ${i + 1}`} value={r.from} min={0} max={255} onChange={(from) => { change(i, { ...r, from }, 'from'); look(i, { ...r, from }); }} /><span>to</span><NumberField hidden label={`Last value of ${i + 1}`} value={r.to} min={0} max={255} onChange={(to) => { change(i, { ...r, to }, 'to'); look(i, { ...r, to }); }} />
         <select aria-label={`What ${r.from} to ${r.to} is`} value={r.what} onChange={(e) => { const next = setWhat(r, e.target.value); change(i, next); look(i, next); }}>{Object.entries(LOOKS_LIKE).map(([k, [n]]) => <option key={k} value={k}>{n}</option>)}</select>
         <input aria-label={`Name of ${r.from} to ${r.to}`} placeholder="Name" value={r.name} maxLength={80} onChange={(e) => change(i, { ...r, name: e.target.value }, 'name')} /><button className="icon" aria-label={`Remove ${r.from} to ${r.to}`} onClick={() => { set(c.ranges.toSpliced(i, 1)); setPicking(null); }}><Icon n="close" size={16} /></button></div>
@@ -126,14 +138,14 @@ function Values({ mode, c, setMode }) {
       </div>}
       {picking === i && has.includes('shape') && <Pictures r={r} all={c.ranges} put={(more) => { const { image, ...x } = r; change(i, { ...x, ...more }); }} />}
       {wrong[i] && <p className="wrong" role="alert">{wrong[i]}</p>}</li>; })}</ul>
-    <div className="line"><button onClick={add} disabled={end >= 255}><Icon n="plus" size={16} />{c.ranges.length ? 'Next values' : 'Values'}</button>{others.length > 0 && <select aria-label="Same values as" value="" onChange={(e) => { const from = others.find((r) => r.at === Number(e.target.value)); set(structuredClone(from.channel.ranges)); look(0, from.channel.ranges[0]); }}><option value="">Same as another channel…</option>{others.map((r) => <option key={r.at} value={r.at}>{r.at + 1}, {r.channel.name}{mode.parts.length > 1 ? `, ${mode.parts[r.part].name}` : ''}</option>)}</select>}</div>
+    <div className="line"><button onClick={add} disabled={end >= 255} title={end >= 255 ? 'Every value up to 255 is taken' : undefined}><Icon n="plus" size={16} />{c.ranges.length ? 'Next values' : 'Values'}</button>{others.length > 0 && <select aria-label="Same values as" value="" onChange={(e) => { const from = others.find((r) => r.at === Number(e.target.value)); set(structuredClone(from.channel.ranges)); look(0, from.channel.ranges[0]); }}><option value="">Same as another channel…</option>{others.map((r) => <option key={r.at} value={r.at}>{r.at + 1}, {r.channel.name}{mode.parts.length > 1 ? `, ${mode.parts[r.part].name}` : ''}</option>)}</select>}</div>
   </div><Preview mode={mode} at={c.at} value={tried}><Slider label="Try a value" min={0} max={255} step={1} value={tried} text={`${tried}${now?.name ? `: ${now.name}` : ''}`} onChange={(v) => { setTried(v); const i = c.ranges.findIndex((r) => r.from <= v && v <= r.to); if (i >= 0) setChosen(i); }} /></Preview></>;
 }
 /** The patterns this app can draw, and pictures of one's own. */
 function Pictures({ r, all, put }) {
   const [wrong, setWrong] = useState(null), file = useRef(null), own = [...new Set(all.flatMap((x) => x.image ?? []))];
   const take = async (f) => { if (!f) return; try { put({ shape: 'any', image: await patternFrom(f) }); setWrong(null); } catch (e) { setWrong(e.message); } };
-  return <div className="pictures"><div className="patterns" role="group" aria-label="Picture">{SHAPES.map((s) => <button key={s} aria-label={`Pattern ${s}`} aria-pressed={!r.image && r.shape === s} onClick={() => put({ shape: s })}><GoboIcon shape={s} size={38} /></button>)}{own.map((x, i) => <button key={x} aria-label={`Your picture ${i + 1}`} aria-pressed={r.image === x} onClick={() => put({ shape: 'any', image: x })}><GoboIcon image={x} size={38} /></button>)}</div>
+  return <div className="pictures"><div className="patterns" role="group" aria-label="Picture">{SHAPES.map((s) => <button key={s} aria-label={s === 'any' ? 'Simple pattern' : `Pattern ${s}`} aria-pressed={!r.image && r.shape === s} onClick={() => put({ shape: s })}><GoboIcon shape={s} size={38} /></button>)}{own.map((x, i) => <button key={x} aria-label={`Your picture ${i + 1}`} aria-pressed={r.image === x} onClick={() => put({ shape: 'any', image: x })}><GoboIcon image={x} size={38} /></button>)}</div>
     <div className="line"><button onClick={() => file.current.click()}>Your own picture…</button>{r.image && <button onClick={async () => put({ shape: 'any', image: await swapped(r.image) })}>Swap light and dark</button>}<input ref={file} type="file" accept="image/*" hidden aria-label="Picture file" onChange={(e) => { take(e.target.files[0]); e.target.value = ''; }} /></div>
     {wrong && <p className="wrong" role="alert">{wrong}</p>}</div>;
 }

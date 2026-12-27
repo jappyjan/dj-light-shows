@@ -42,7 +42,7 @@ function App() {
 
   // What is on the screen is also in the app's own folder, so nothing is lost when the app or the Mac stops.
   const flush = useCallback(async () => { clearTimeout(timer.current); timer.current = 0; const s = box.current; if (s && s.kept !== s.doc) { s.kept = s.doc; await api.keep(s.doc, s.doc !== s.clean); } }, []);
-  useEffect(() => { if (!state || state.kept === state.doc) return; clearTimeout(timer.current); timer.current = setTimeout(() => flush().catch((e) => say(`Your work could not be kept: ${e.message}`, 'bad')), 250); }, [doc, flush, say]);
+  useEffect(() => { if (!state || state.kept === state.doc) return; clearTimeout(timer.current); timer.current = setTimeout(() => flush().catch((e) => say(`Your work could not be kept: ${e.message}`, 'bad')), 250); }, [doc, state?.clean, flush, say]);
   useEffect(() => { document.title = doc ? `${doc.name}${dirty ? ' (not saved)' : ''}` : 'DJ Light Shows'; }, [doc?.name, dirty]);
 
   /** Every change goes through here. Changes with the same `merge` name shortly after each other are undone together. */
@@ -68,7 +68,9 @@ function App() {
   // The last project opens again by itself.
   useEffect(() => { (async () => { const r = await attempt(async () => { const { reopen } = await api.start(); return reopen ? api.openRecent(reopen) : null; }); if (r) load(r); setReady(true); })(); }, []);
 
-  const known = useKnown(doc), tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
+  // A project has a copy of the devices that somebody made for it. When one of them is another one now, there is something to save.
+  const touched = useCallback((id) => { const s = box.current; if (s && Object.values(s.doc.devices ?? {}).some((x) => x.id === id || x.from?.id === id)) put({ ...s, clean: null, kept: null }); }, [put]);
+  const known = useKnown(doc, touched), tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
   /** Hazers, lasers and so on that will run, as one short line. */
   const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks, box.current.about.cues)))];
 

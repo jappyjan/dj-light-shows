@@ -8,10 +8,10 @@ const inside = (i) => { const x = i % SIZE - SIZE / 2 + 0.5, y = Math.floor(i / 
 /** Goes through the pixels and gives the picture as text. `light(r, g, b, a)` says how much light goes through, from 0 to 255. */
 function through(c, g, light) {
   const d = g.getImageData(0, 0, SIZE, SIZE), p = d.data;
-  let sum = 0, all = 0;
-  for (let i = 0; i < p.length; i += 4) { const on = inside(i / 4), v = on ? light(p[i], p[i + 1], p[i + 2], p[i + 3]) : 0; if (on) { sum += v; all++; } p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = v; }
+  let sum = 0, all = 0, low = 255, high = 0;
+  for (let i = 0; i < p.length; i += 4) { const on = inside(i / 4), v = on ? light(p[i], p[i + 1], p[i + 2], p[i + 3]) : 0; if (on) { sum += v; all++; low = Math.min(low, v); high = Math.max(high, v); } p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = v; }
   g.putImageData(d, 0, 0);
-  return { image: c.toDataURL('image/png'), share: sum / all / 255 };
+  return { image: c.toDataURL('image/png'), share: sum / all / 255, range: high - low };
 }
 /** A picture with clear parts is taken as it is drawn. In others the light goes through what is bright, or through what is dark when the edge is bright. */
 export async function patternFrom(file) {
@@ -27,7 +27,7 @@ export async function patternFrom(file) {
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { n++; if (p[(y * SIZE + x) * 4 + 3] < 128) clear++; }
   const edge = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].reduce((s, [x, y]) => s + bright(...p.slice((y * SIZE + x) * 4, (y * SIZE + x) * 4 + 3)), 0) / 4, dark = edge > 127;
   const made = through(c, g, clear / n > 0.02 ? (r, gr, b, a) => a : (r, gr, b, a) => (a ? (dark ? 255 - bright(r, gr, b) : bright(r, gr, b)) : 0));
-  if (made.share < 0.005 || made.share > 0.995) throw new Error('This picture has only one colour. A pattern needs light and dark');
+  if (made.share < 0.005 || made.share > 0.995 || made.range < 25) throw new Error('This picture has only one colour. A pattern needs light and dark');
   return made.image;
 }
 /** The other way round: light where it was dark. */

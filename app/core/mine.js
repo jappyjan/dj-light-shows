@@ -6,7 +6,7 @@ import { faults, WHAT } from './device.js';
 import { useMine } from './devices.js';
 
 const FORMAT = 1, ID = /^mine\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, PICTURE = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
-export const LIMIT = { picture: 200_000, modes: 40, name: 80 };
+export const LIMIT = { picture: 200_000, modes: 200, name: 80 };
 
 /** A device with only what belongs into one. It comes from the window or from a project that somebody else made. Stops when something is wrong with it. */
 export function cleaned(d) {
@@ -14,7 +14,7 @@ export function cleaned(d) {
   if (!ID.test(d?.id)) throw new Error('This device cannot be kept');
   const range = (r) => ({
     from: whole(r?.from), to: whole(r?.to), name: text(r?.name), what: WHAT.includes(r?.what) ? r.what : 'other',
-    ...(list(r?.colours).length ? { colours: r.colours.slice(0, 8).map(String) } : {}), ...(r?.shape ? { shape: text(r.shape) } : {}), ...(r?.image ? { image: String(r.image) } : {}), ...(r?.shake ? { shake: true } : {}), ...([1, -1].includes(r?.way) ? { way: r.way } : {}), ...([1, -1].includes(r?.speed) ? { speed: r.speed } : {}),
+    ...(list(r?.colours).length ? { colours: r.colours.slice(0, 8).map(String) } : {}), ...(r?.shape ? { shape: text(r.shape) } : {}), ...(r?.image ? { image: String(r.image) } : {}), ...(r?.shake ? { shake: true } : {}), ...(r?.laser === false ? { laser: false } : {}), ...([1, -1].includes(r?.way) ? { way: r.way } : {}), ...([1, -1].includes(r?.speed) ? { speed: r.speed } : {}),
   });
   const channel = (c) => ({ at: whole(c?.at), ...(c?.fine === undefined ? {} : { fine: whole(c.fine) }), does: String(c?.does), name: text(c?.name), ranges: list(c?.ranges).map(range).sort((a, b) => a.from - b.from) });
   const out = { id: d.id, maker: text(d.maker), name: text(d.name), codes: list(d.codes).map(text).filter(Boolean).slice(0, 10), source: 'mine', modes: list(d.modes).slice(0, LIMIT.modes).map((m) => ({ name: text(m?.name), size: whole(m?.size), parts: list(m?.parts).map((p) => ({ name: text(p?.name), ...(p?.whole ? { whole: true } : {}), channels: list(p?.channels).map(channel).sort((a, b) => a.at - b.at) })).filter((p) => p.channels.length) })) };
@@ -29,13 +29,15 @@ export function cleaned(d) {
 
 export class Mine {
   #file; #devices = [];
+  /** Whether the file could not be read. The app says so once. */
+  damaged = false;
   constructor(file) {
     this.#file = file;
     if (fs.existsSync(file)) {
       let all = null;
       try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* Below */ }
       // What cannot be read is put aside, so that nothing is written over it.
-      if (!Array.isArray(all?.devices) || all.format > FORMAT) fs.renameSync(file, `${file}.${Date.now()}.old`); else this.#devices = all.devices.flatMap((d) => { try { return [cleaned(d)]; } catch { return []; } });
+      if (!Array.isArray(all?.devices) || all.format > FORMAT) { fs.renameSync(file, `${file}.${Date.now()}.old`); this.damaged = true; } else this.#devices = all.devices.flatMap((d) => { try { return [cleaned(d)]; } catch { return []; } });
     }
     useMine(this.#devices);
   }

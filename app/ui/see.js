@@ -4,9 +4,9 @@ import { dmxAt, meaning } from '../core/dmx.js';
 import { api } from './api.js';
 
 const NOTHING = { devices: {}, means: {}, names: {}, makers: {}, again: () => {} };
-/** Which devices the lights are and what their values mean, the same for every screen. See explain() in core/devices.js. `again()` is for after a device was changed. */
-export function useKnown(doc) {
-  const [known, setKnown] = useState(NOTHING), turn = useRef(0), [times, setTimes] = useState(0), again = useCallback(() => setTimes((n) => n + 1), []);
+/** Which devices the lights are and what their values mean, the same for every screen. See explain() in core/devices.js. `again(id)` is for after a device was changed, and tells `changed` too. */
+export function useKnown(doc, changed) {
+  const [known, setKnown] = useState(NOTHING), turn = useRef(0), [times, setTimes] = useState(0), again = useCallback((id) => { setTimes((n) => n + 1); changed?.(id); }, [changed]);
   useEffect(() => {
     const mine = ++turn.current;
     if (!doc?.lights.length) { setKnown({ ...NOTHING, again }); return; }

@@ -88,7 +88,7 @@ function use(dir, location, old = null, mended = null) {
   const o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old });
   letGo();
   adopt(o, cut);
-  shelf().take(o.made);
+  const lost = shelf().damaged; shelf().damaged = false; shelf().take(o.made);
   const work = readJson(workFile(o.key));
   // Bringing an old version's work along counts as not saved: it is only in the app so far.
   const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null, dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
@@ -98,6 +98,7 @@ function use(dir, location, old = null, mended = null) {
   settings({ last: o.key });
   look();
   const fine = !cut || cut === 'back' || cut === 'done', notes = mine ? [cut && fine ? 'The last save was cut off. Nothing is lost, your changes are still here' : 'Your unsaved changes are still here', ...(fine ? [] : [CUT[cut]])] : [...(cut ? [CUT[cut]] : []), ...o.notes];
+  if (lost) notes.push('The list of your own devices is damaged and was put aside. Those that this project uses are here');
   return { doc, saved: dirty ? (mine ? o.doc : saved) : doc, dirty, about: about(), notes };
 }
 function useNew(doc, location = null, dirty = true) {

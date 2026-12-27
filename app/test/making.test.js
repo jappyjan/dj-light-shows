@@ -55,7 +55,7 @@ test('devices are kept, come back, and are used like those of the library', () =
   assert.deepEqual(recognise(l, { maker: '', name: 'Starfall' }), { id: d.id, mode: '5 channels' }); assert.deepEqual(explain(setup, [l], {}).devices[3].id, d.id, 'found by its name'); assert.deepEqual(madeFor(said).map((x) => x.id), [d.id]);
   mine.keep({ ...d, name: 'Starfall II', modes: [{ ...d.modes[0], name: 'Club' }] }); assert.equal(explain(setup, [l], said).devices[3].mode, 'Club', 'a new name for the mode does no harm');
   mine.drop(d.id); assert.equal(deviceOf(d.id), null); const gone = explain(setup, [l], said); assert.deepEqual(gone.devices, {}); assert.equal(meaning(Uint8Array.from([255, 255, 0, 0, 0]), [l], gone.means).get(3).level, 1, 'the light works on'); assert.equal(JSON.stringify(applyLights(emptySetup(PROJECT, 'x'), [l], PROJECT, said).lights), JSON.stringify(applyLights(emptySetup(PROJECT, 'x'), [l], PROJECT, {}).lights));
-  fs.writeFileSync(file, 'broken'); new Mine(file); assert.ok(fs.readdirSync(dir).some((n) => n.endsWith('.old')), 'what cannot be read is put aside'); useMine([]);
+  fs.writeFileSync(file, 'broken'); assert.equal(new Mine(file).damaged, true); assert.equal(new Mine(file).damaged, false); assert.ok(fs.readdirSync(dir).some((n) => n.endsWith('.old')), 'what cannot be read is put aside'); useMine([]);
 });
 test('a project has the devices of its lights with it', () => {
   const dir = temp(), file = path.join(dir, 'my-devices.json'), stick = path.join(dir, 'stick'), d = simple(), mine = new Mine(file); fs.mkdirSync(stick); mine.keep(d); mine.keep(simple(2, 'Another'));
