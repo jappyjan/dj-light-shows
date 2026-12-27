@@ -16,7 +16,7 @@ SoundSwitch/<name>.ssproj/
   SoundSwitchAutoLoops.bin, …Ex.bin    the list of those patterns: 4 banks of 32
   recordable/, automation_presets/     buttons and MIDI. Not written by us
 SoundSwitch/<name>.djlights/           from our app, not from SoundSwitch, see below
-  project.json                         stages, parts of songs, looks and beat effects
+  project.json                         stages, parts of songs, looks, beat effects and devices
   originals/<hash>.ssfile              shows as SoundSwitch made them, before our app changed them
 Engine Library/                        Denon's own music library, often with the music in Music/. It does not mention the shows
 ```
@@ -31,6 +31,15 @@ While the app saves there is a small file `.djlights-saving` at the top of the l
 stays, and tells the app which backup belongs to it, also when the stick comes back under another name. The app takes it away itself.
 When another Mac saves on top of a cut-off save, the file also remembers that (`over`: the folders written since), so that the first Mac only puts
 back what nobody has touched. Folders that are links are never written into or copied, because they can lead out of the location.
+
+`project.json` also says which device of the library a light is, in `doc.devices`: `{ "<row of the light>": { id, mode } }` when the person chose it,
+`id: null` for "not this device", and `from: { id, mode }` or `like: <row>` for a light that was added from the library or is a copy. What the app
+recognised by itself is not written. Nothing of this is in the `.ssproj`, and choosing a device changes no byte there. Ranges that the project has itself
+always win; the device only fills the gaps.
+
+Devices that a person made are in `~/Library/Application Support/DJ Light Shows/my-devices.json` on the Mac, with ids that begin with `mine/`. Pictures of
+patterns are inside, as small PNGs. `project.json` has a copy of those that were chosen for its lights, in `made`. Another Mac takes them
+over when it opens the project, unless it has that device already: then its own stays as it is.
 
 Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.
 
@@ -77,6 +86,12 @@ The exact layout is [`app/core/setup-format.js`](../app/core/setup-format.js), a
 - Every part of a light has a brightness and a strobe value, also when it has no channel for it.
 - Channels have a type number: 1 brightness, 14 to 16 red, green and blue, 41 strobe, 87 white, 105 amber, 106 UV. Relays, hazers and lasers
   have none of their own and use the general numbers 82 to 85, so only their names tell what they are.
+- A light with several parts has a *group* row with the parts as rows in it. The group has a number of its own, right before its first part. Then
+  shows can use the whole light or one part.
+- Channels can have *ranges*: from, to, a name, a kind and sometimes a colour. For new lights the app writes the kinds that were seen in real
+  projects: open, closed, strobe and wheel colours. What is known about patterns, lasers and directions stays in the app.
+- A strobe or shutter channel needs a range that is marked as open, or the light would stay dark. Where one channel strobes and dims, its brightest
+  value is the open one.
 - Relays are switched by *attribute cues*, which are in the setup. A show names a cue by its place in the list and the time.
 - What others call the universe of a light is the number of its mode. Where the universe is stored is unknown.
 - Some fields hold leftover memory. They differ between lights that are the same, so they seem not to matter.

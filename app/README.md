@@ -26,6 +26,22 @@ npm start
 3. **Stage:** say what light you have, how many, and which number to set on them. The app finds free numbers. Then click where they hang. Truss,
    stands, T-bars, desk, speakers and more can be added, from the front and from above. A project can have several stages.
 
+   Search for a light by its maker or name: about 2,260 devices come with the app, also bars with several parts. No internet is needed. Then
+   choose the mode that is in the menu of the light. Or take a simple kind, such as "LED spot".
+
+   ![Search for a light](../docs/pictures/search.png)
+
+   In a project that you open, the app recognises lights by their maker, name and channels, and only when there is no doubt. Click on a light to
+   see what the app takes it for. "Change" picks another one, "Not this device" none. This is only for the picture and for choosing
+   by name: nothing in the SoundSwitch project changes.
+
+   **Is it not in the list? Make your own device.** Give it a name and say what its channels do. That is enough. If you like, go on with what the
+   values mean, with a picture for every pattern (also one of your own), colours, directions and speeds, and try them at once.
+   Lights with several parts and modes work too, and you can start from a copy of any device. Your devices stay when the app is
+   updated, and a saved project has those that it uses with it.
+
+   ![Your own device](../docs/pictures/own-device.png)
+
    ![Several lights at once](../docs/pictures/copies.png)
    ![Front and top view](../docs/pictures/stage.png)
 
@@ -35,7 +51,10 @@ npm start
 
    Under "Beats", draw effects for all lights or for one light, on whole, half or quarter beats, and repeat them. The picture on top is made
    from what will really be saved. Shows from SoundSwitch open in the same grid. Tempo, first beat and the music file are under
-   "Details", relays and hazers have rows of their own, and positions are on the stage.
+   "Details", relays and hazers have rows of their own, and positions are on the stage. For a light the app knows, choose patterns,
+   colours and speeds by name instead of a number. The exact number from 0 to 255 is still there.
+
+   ![Patterns by name](../docs/pictures/by-name.png)
 
    ![Effects on beats](../docs/pictures/show.png)
 
@@ -44,6 +63,11 @@ npm start
    The Mac must allow the app under System Settings, Privacy & Security, Local Network. The app says when it does not.
 
    ![Live](../docs/pictures/live.png)
+
+   "Channels" shows the plain values of all 512 channels instead, with the light they belong to and what they mean. What just changed
+   has a yellow edge. The same view is there for a song that you edit.
+
+   ![All channels](../docs/pictures/channels.png)
 
 ## Saving and backups
 
@@ -83,16 +107,22 @@ For a first test unplug them anyway.
 | Colours, pulse, swell, fades, strobe and brightness | not yet |
 | Relays, hazers and other channels | not yet |
 | Positions and movements | not yet |
+| A light from the library with a shutter that has to be open | not yet |
+| A new or copied light with several parts | not yet |
+| Patterns, wheel colours and other values chosen by name | not yet |
 
 ## Not possible yet
 
 - DMX universes other than the first.
-- New lights with several parts, such as a bar with two moving heads. In an opened project they can be used, renamed and moved.
 - New lights in shows that SoundSwitch made. They work in new shows.
 - Songs whose tempo changes: a new show follows the first tempo only, and such a SoundSwitch show cannot be edited. It is kept as it is.
 - New shows for songs that are not MP3 files.
 - More than one SoundSwitch venue: the app uses the one with lights in it.
-- More than four relay, hazer, laser or other channels in one light. Split it into two.
+- New lights with more than four relay, hazer, laser, pattern or other channels in one part, or with the same function twice in one part. The
+  app says so where you choose the mode. In an opened project they can still be recognised.
+- Channels whose meaning depends on another channel. The picture then shows only one of the meanings.
+- What a preset of a WLED controller really looks like. The picture shows its number.
+- Fixture files from other programs (QLC+, Open Fixture Library, GDTF).
 
 ## How it is made
 
@@ -104,15 +134,22 @@ Electron, because the code of the proof of concept in [`poc/`](../poc/) runs in 
 | `core/location.js`, `saving.js` | Finds projects, saves with backups, puts them back |
 | `core/changes.js` | What goes along with a change, and what undo can do after a save |
 | `core/library.js`, `structure.js` | The song list, and the parts of a song |
-| `core/stage.js`, `picture.js`, `dmx.js`, `artnet.js` | The stage, and what light data means on it |
+| `core/device.js`, `devices.js` | What a device is and what its values mean. The library: search and recognise |
+| `core/making.js`, `mine.js` | Devices that the person makes, and where they are kept |
+| `core/stage.js`, `picture.js`, `dmx.js`, `artnet.js`, `channels.js` | The stage, and what light data means on it |
 | `main/` | Opens and saves files, listens to the player |
 | `ui/` | The window. It never touches files itself |
+| `library/` | The devices that come with the app, ours in `own.js`, and the licences of the others |
+| `tools/make-library.js` | Makes `library/devices.json` from the two databases below. Only needed to update it |
 | `tools/make-test-stick.js` | Makes a small test stick from scratch, without the app |
 
 ```
 npm test         # made-up data only. With DJ_LOCAL=<folder with real sticks> it also compares with those, and never writes to them
-npm run walk     # goes through the whole app like a person and takes pictures. Needs ffmpeg
+npm run walk     # goes through the whole app like a person and takes pictures. Needs ffmpeg. Listens on ports of its own, so the app can stay open
 ```
+
+The devices come from the [Open Fixture Library](https://open-fixture-library.org) (MIT) and [QLC+](https://www.qlcplus.org) (Apache 2.0), from fixed
+versions that are named in `tools/make-library.js`. Volunteers made them, so they can have mistakes. The pictures of patterns are our own.
 
 Parts of the file formats come from [ss-designer](https://github.com/novoapro/ss-designer) (MIT), see `../poc/vendor/`. `core/loops.js` and parts of
 `core/setup-format.js` follow its code too, so its licence has to stay even if that folder goes one day. The build puts it and the
