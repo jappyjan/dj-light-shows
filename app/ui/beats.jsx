@@ -5,11 +5,12 @@ import { calledBy, choices, firstValue } from '../core/device.js';
 import { contentOf, levelAt, lookAt, originalColours } from '../core/original.js';
 import { commonTracks, EXTRA, FULL, isEvent, isLook, SHAPES } from '../core/timeline.js';
 import { screenColour } from '../core/dmx.js';
+import { dimmable, wireLevel, wireSays, wireValue } from '../core/wired.js';
 import { Colours, css, Effects, makeEffect, Movement, PALETTE } from './looks.jsx';
 import { Named } from './ranges.jsx';
 import { Canvas, Choice, clamp, count, Icon, newId, NumberField, Sheet, Slider, typing, useFrame, useKey, Wave } from './parts.jsx';
 
-const HEAD = 150, INK = 'rgba(10,10,14,.84)', percent = (b) => `${Math.round((b.value ?? 255) / 2.55)}%`, STRENGTH = ['hazer', 'smoke', 'laser'], isValue = (t) => t.kind === 'relay' || t.kind === 'value', event = (t) => t && t.kind !== 'none' && isEvent(t);
+const HEAD = 150, INK = 'rgba(10,10,14,.84)', percent = (b) => `${Math.round((b.value ?? 255) / 2.55)}%`, STRENGTH = ['hazer', 'smoke', 'laser'], isValue = (t) => t.kind === 'relay' || t.kind === 'value', dimsHere = (t) => t?.kind === 'relay' && dimmable(t.wire, t.ranges), event = (t) => t && t.kind !== 'none' && isEvent(t);
 const EVERY = [[0.25, '¼ beat'], [0.5, '½ beat'], [1, 'Beat'], [2, '2 beats'], [4, 'Bar'], [8, '2 bars']], everyOf = (b) => b.every || (b.move === 'swell' ? 4 : 1);
 /** Beats as "bar 3" or "bar 3, beat 2". */
 const spot = (at) => { const beat = Math.round(at * 100) / 100; return `bar ${Math.floor(beat / 4) + 1}${beat % 4 ? `, beat ${Math.round((beat % 4 + 1) * 100) / 100}` : ''}`; }, long = (beats) => (beats % 4 === 0 ? count(beats / 4, 'bar') : count(Math.round(beats * 100) / 100, 'beat'));
@@ -51,12 +52,14 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
   const rows = [everyone, ...lights.flatMap((t) => [t, ...extras.filter((x) => x.row === t.row && (more || blocks.some((b) => b.track === x.id)))]), ...extras.filter((x) => !lights.some((t) => t.row === x.row) && (more || isValue(x) || blocks.some((b) => b.track === x.id)))];
   /** A row that is not below the light it belongs to, so it says whose it is. */
   const alone = (t) => !isLook(t) && t.kind !== 'none' && !lights.some((l) => l.row === t.row);
-  const rowOf = (b) => (b.track === 'main' ? 'all' : b.track), trackOf = (b) => rows.find((t) => t.id === rowOf(b)), picked = blocks.filter((b) => chosen.has(b.id)), first = picked[0], track = (first && trackOf(first)) ?? rows.find((t) => t.id === row) ?? everyone, plain = isLook(track) || track.kind === 'none', /* Names only where they are the same for every chosen block. */ sameNames = picked.every((b) => b.track === track.id || JSON.stringify(known.names[b.track]) === JSON.stringify(known.names[track.id])), label = (t) => (t.extra || (t.of && !isLook(t) && t.kind !== 'none') ? `${t.of}: ${t.name}` : t.name);
+  const rowOf = (b) => (b.track === 'main' ? 'all' : b.track), trackOf = (b) => rows.find((t) => t.id === rowOf(b)), picked = blocks.filter((b) => chosen.has(b.id)), first = picked[0], track = (first && trackOf(first)) ?? rows.find((t) => t.id === row) ?? everyone, plain = isLook(track) || track.kind === 'none', /* Names only where they are the same for every chosen block. */ sameNames = picked.every((b) => b.track === track.id || JSON.stringify(known.names[b.track]) === JSON.stringify(known.names[track.id])), label = (t) => (t.called ? t.called : t.extra || (t.of && !isLook(t) && t.kind !== 'none') ? `${t.of}: ${t.name}` : t.name);
   const setBlocks = (make, merge) => setShow((s) => ({ ...s, blocks: make(s.blocks).map((b) => (b.track === 'main' && b.move !== 'original' ? { ...b, track: 'all' } : b)) }), merge);
 
   /** What a new block in a row is. It takes over what was chosen last. */
-  const fresh = (t) => { if (isLook(t) || t.kind === 'none') { const can = effectsFor(t, everyone.moves), b = can.includes(effectOf(brush)) ? brush : makeEffect(can[0], brush); return { ...b, ...(b.every && b.move !== 'swell' ? { every: Math.min(b.every, step < 1 ? step : b.every) } : {}), ...(b.colours ? { colours: b.colours.filter((c) => !(c in EXTRA) || t.lamps?.includes(c)) } : {}) }; } return { ...{ position: { position: doc.positions[0]?.id }, shape: { shape: 0, speed: 40, size: 40 }, cue: { cue: [cues[0]?.id] }, value: { value: firstValue(known.names[t.id]) }, relay: {} }[t.kind], ...recent[t.kind === 'value' ? t.id : t.kind] }; };
-  const edit = (more, merge) => { if (picked.length) setBlocks((l) => l.map((b) => (chosen.has(b.id) ? { ...b, ...more } : b)), merge && `${first.id} ${merge}`); if (!plain) { const kind = track.kind === 'value' ? track.id : track.kind; setRecent((x) => ({ ...x, [kind]: { ...x[kind], ...more } })); } else if (first?.move !== 'original') setBrush((b) => ({ ...b, ...more })); };
+  const fresh = (t) => { if (isLook(t) || t.kind === 'none') { const can = effectsFor(t, everyone.moves), b = can.includes(effectOf(brush)) ? brush : makeEffect(can[0], brush); return { ...b, ...(b.every && b.move !== 'swell' ? { every: Math.min(b.every, step < 1 ? step : b.every) } : {}), ...(b.colours ? { colours: b.colours.filter((c) => !(c in EXTRA) || t.lamps?.includes(c)) } : {}) }; } return { ...{ position: { position: doc.positions[0]?.id }, shape: { shape: 0, speed: 40, size: 40 }, cue: { cue: [cues[0]?.id] }, value: { value: firstValue(known.names[t.id]) }, relay: {} }[t.kind], ...recent[isValue(t) ? t.id : t.kind] }; };
+  /** A channel that only goes on and off takes no value from another row that is chosen too. */
+  const takes = (b, more) => more.value === undefined || trackOf(b)?.kind !== 'relay' || dimsHere(trackOf(b));
+  const edit = (more, merge) => { if (picked.length) setBlocks((l) => l.map((b) => (chosen.has(b.id) && takes(b, more) ? { ...b, ...more } : b)), merge && `${first.id} ${merge}`); if (!plain) { const kind = isValue(track) ? track.id : track.kind; setRecent((x) => ({ ...x, [kind]: { ...x[kind], ...more } })); } else if (first?.move !== 'original') setBrush((b) => ({ ...b, ...more })); };
   const choose = (id) => { const b = { level: 100, colours: [], ...makeEffect(id, isMove(brush) || brush.move === 'off' ? { colours: brush.colours, level: brush.level } : brush, step < 1 ? step : 1), ...(brush.colours && id !== 'move' ? { colours: brush.colours } : {}) }; setBrush(b); if (picked.length) setBlocks((l) => { const add = picked.map(({ id: i, track: t, from: f, to, src }) => ({ ...b, id: i, track: t, from: f, to, ...(src && id !== 'move' ? { src } : {}) })); return lay(l, add, chosen); }); };
   const remove = () => { setBlocks((l) => l.filter((b) => !chosen.has(b.id))); setChosen(new Set()); };
 
@@ -138,7 +141,7 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
   const short = ['pulse', 'fadein', 'fadeout'].includes(brush.move) ? 1 : 0.5;
   const drawn = [...blocks.map(moved), ...(drag?.kind === 'new' ? [{ ...fresh(drag.track), id: 'new', track: drag.track.id, from: drag.from, to: drag.to }] : [])].filter((b) => b.to > start && b.from < end).sort((a, b) => (b.move === 'original') - (a.move === 'original'));
   /** What these bars have, and which of it only runs where it has a block. */
-  const here = blocks.filter((b) => b.move !== 'original' && b.from < end && b.to > start), risky = [...new Set(here.map(trackOf).filter((t) => t && (t.risky || t.kind === 'relay')).map((t) => t.of ?? t.name))];
+  const here = blocks.filter((b) => b.move !== 'original' && b.from < end && b.to > start), risky = [...new Set(here.map(trackOf).filter((t) => t && (t.risky || t.kind === 'relay')).map((t) => t.called ?? t.of ?? t.name))];
   const recorded = first?.move === 'original', shown = first ?? (plain ? fresh(track) : null), can = plain ? effectsFor(track, everyone.moves) : [];
 
   return <div className="beats">
@@ -158,7 +161,7 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
             {drawn.filter((b) => rowOf(b) === t.id).map((b) => {
               // A position or switch counts until the next one, so that is how long it is drawn.
               const to = event(t) ? Math.min(last, ...blocks.filter((x) => x.track === t.id && x.id !== b.id && x.from > b.from).map((x) => x.from)) : b.to, a = b.move === 'original' ? Math.max(b.from, start) : b.from, z = b.move === 'original' ? Math.min(to, end) : to, text = isLook(t) || t.kind === 'none' ? (isMove(b) ? SHAPES[b.shape] ?? 'Still' : null) : words(b, t, doc.positions, cues, known.names[t.id]), size = Math.max(3, (z - a) * ppb - 1);
-              return <button key={b.id} data-block={b.id} className={`block ${b.move === 'original' ? 'original' : isMove(b) ? 'moves' : ''}${text ? ' says' : ''}`} aria-pressed={chosen.has(b.id)} aria-label={`${label(t)}: ${text ?? (b.move === 'original' ? 'SoundSwitch part' : EFFECTS[effectOf(b)]?.name ?? 'On')}, ${spot(b.from)}, ${event(t) ? 'until the next one' : long(b.to - b.from)}`} onFocus={(e) => { if (e.target.matches(':focus-visible') && !chosen.has(b.id)) { setChosen(new Set([b.id])); setRow(t.id); } }} style={{ left: (a - start) * ppb, width: size, ...(b.move === 'original' ? {} : { backgroundImage: text && !isMove(b) ? undefined : skin(b, t, ppb), opacity: isLook(t) && t.dims && !isMove(b) ? 0.45 + 0.55 * (b.level ?? 100) / 100 : 1 }) }}>
+              return <button key={b.id} data-block={b.id} className={`block ${b.move === 'original' ? 'original' : isMove(b) ? 'moves' : ''}${text ? ' says' : ''}`} aria-pressed={chosen.has(b.id)} aria-label={`${label(t)}: ${text ?? (b.move === 'original' ? 'SoundSwitch part' : EFFECTS[effectOf(b)]?.name ?? 'On')}, ${spot(b.from)}, ${event(t) ? 'until the next one' : long(b.to - b.from)}`} onFocus={(e) => { if (e.target.matches(':focus-visible') && !chosen.has(b.id)) { setChosen(new Set([b.id])); setRow(t.id); } }} style={{ left: (a - start) * ppb, width: size, ...(b.move === 'original' ? {} : { backgroundImage: text && !isMove(b) ? undefined : skin(b, t, ppb), opacity: isLook(t) && t.dims && !isMove(b) ? 0.45 + 0.55 * (b.level ?? 100) / 100 : dimsHere(t) ? 0.45 + 0.55 * wireLevel(t.wire, b.value ?? 255, t.ranges) : 1 }) }}>
                 {b.move === 'original' && original && <Recording original={original} venue={from.venue} track={t} block={{ ...b, from: a, to: z, src: { ...b.src, at: b.src.at + a - b.from } }} />}{text && size > 24 && <span>{text}</span>}{!event(t) && <><i data-edge="start" /><i data-edge="end" /></>}</button>;
             })}
           </div></div>)}
@@ -187,14 +190,18 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
 }
 
 /** What a block of a position, movement, switch or channel says. */
-const words = (b, t, positions, cues, ranges) => (t.kind === 'position' ? positions.find((p) => p.id === b.position)?.name ?? 'A position' : t.kind === 'shape' ? SHAPES[b.shape] ?? 'A movement' : t.kind === 'cue' ? b.cue.map((c) => cues.find((x) => x.id === c)?.name ?? 'A switch').join(', ') : t.kind === 'relay' ? 'On' : calledBy(ranges, b.value ?? 255) ?? (STRENGTH.includes(t.does) ? percent(b) : String(b.value ?? 255)));
+const words = (b, t, positions, cues, ranges) => (t.kind === 'position' ? positions.find((p) => p.id === b.position)?.name ?? 'A position' : t.kind === 'shape' ? SHAPES[b.shape] ?? 'A movement' : t.kind === 'cue' ? b.cue.map((c) => cues.find((x) => x.id === c)?.name ?? 'A switch').join(', ') : t.kind === 'relay' ? (t.wire ? wireSays(t.wire, b.value ?? 255, t.ranges) : (b.value ?? 255) > 127 ? 'On' : 'Off') : calledBy(ranges, b.value ?? 255) ?? (STRENGTH.includes(t.does) ? percent(b) : String(b.value ?? 255)));
 
 /** Settings of a position, a movement, a saved switch or a channel. */
 function Extra({ block, track, edit, positions, cues, go, ranges }) {
   if (!block) return <p className="soft">Draw in the row to add a block.</p>;
   if (track.kind === 'position') return <><div className="chips">{positions.map((p) => <button key={p.id} aria-pressed={p.id === block.position} onClick={() => edit({ position: p.id })}>{p.name}</button>)}</div><button onClick={() => go('stage')}>Change positions</button></>;
   if (track.kind === 'cue') return <><p className="soft">Stays until the next one.</p><div className="chips">{cues.map((c) => { const on = block.cue.includes(c.id); return <button key={c.id} aria-pressed={on} onClick={() => edit({ cue: !on ? [...block.cue, c.id] : block.cue.length > 1 ? block.cue.filter((x) => x !== c.id) : block.cue })}>{c.name}</button>; })}</div></>;
-  if (track.kind === 'relay') return <p className="soft">On for as long as the block.</p>;
+  if (track.kind === 'relay') {
+    const v = block.value ?? 255, w = track.wire, now = w ? wireLevel(w, v, track.ranges) : Number(v > 127), rest = w ? wireLevel(w, 0, track.ranges) : 0;
+    if (dimsHere(track)) return <><Slider label={w.kind === 'fan' ? 'Speed' : w.kind === 'other' ? 'Strength' : 'Brightness'} value={Math.round(now * 100)} onChange={(x) => edit({ value: wireValue(w, x / 100, track.ranges) }, 'value')} /><p className="soft">It jumps to this value and stays there for as long as the block. SoundSwitch’s files have no fade for a relay channel. For steps, put blocks with other values after each other.</p></>;
+    return <><p className="soft">{now ? 'On' : 'Off'} for as long as the block.{rest ? ' Without a block it is on.' : ''}</p>{v !== 255 && <><p className="soft">This block still has the value {v}, from when the channel was dimmable.</p><button onClick={() => edit({ value: undefined })}>Use the full value</button></>}</>;
+  }
   const exact = <NumberField label="Value, 0 to 255" value={block.value ?? 255} min={0} max={255} onChange={(value) => edit({ value }, 'value')} />;
   if (track.kind === 'value' && choices(ranges)) return <><Named ranges={ranges} value={block.value ?? 255} onChange={(value, merge) => edit({ value }, merge)} />{exact}</>;
   if (STRENGTH.includes(track.does)) return <Slider label="Strength" value={Math.round((block.value ?? 255) / 2.55)} min={5} onChange={(v) => edit({ value: Math.round(v * 2.55) }, 'value')} />;

@@ -5,8 +5,8 @@ import { channelGroups, groupName, says } from '../core/channels.js';
 /** How long a channel stays marked after it changed. */
 const MARKED = 1000;
 /** `values()` gives the 512 values of now, or null. They are asked for all the time. */
-export function Channels({ lights, known, values, dim = false }) {
-  const groups = useMemo(() => channelGroups(lights, known.names), [lights, known.names]), box = useRef(null), cells = useRef([]), last = useRef([]), draw = useRef(null);
+export function Channels({ lights, wired, known, values, dim = false }) {
+  const groups = useMemo(() => channelGroups(lights, known.names, wired, known.means), [lights, wired, known]), box = useRef(null), cells = useRef([]), last = useRef([]), draw = useRef(null);
   // What a channel is can change, so its words are written again then.
   useLayoutEffect(() => {
     const all = Array(512); let i = 0;

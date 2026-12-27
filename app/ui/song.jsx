@@ -11,11 +11,12 @@ import { Colours, css, Effects, Looks, makeEffect, Movement } from './looks.jsx'
 import { partsFrom } from './find.js';
 import { Choice, clamp, Icon, mouse, newId, NumberField, Slider, TextField, time, typing, useFrame, useKey, Wave } from './parts.jsx';
 import { StageView } from './picture.jsx';
+import { namedTracks } from '../core/wired.js';
 import { useSeen } from './see.js';
 
 const ALL = { id: 'all', name: 'All lights', kind: 'colour', dims: true, lamps: [] };
 
-export function Song({ doc, known, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
+export function Song({ doc, placed, known, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
   const [original, setOriginal] = useState(null), [sound, setSound] = useState({ file: null }), [auto, setAuto] = useState(null), [mode, setMode] = useState('look'), [partId, setPartId] = useState(null), [view, setView] = useState('front'), [draft, setDraft] = useState(null), [finding, setFinding] = useState(false), [, redraw] = useReducer((n) => n + 1, 0), clock = useRef(null), screen = useRef(null);
   const from = show.from, song = useMemo(() => (original ? { ...listed, first: original.first, bpm: original.bpm, ms: Math.max(listed.ms, original.end) } : listed), [listed, original]);
   const setShow = useCallback((make, merge) => { const into = commit(); change((d) => { const c = into(d); return { ...c, shows: c.shows.map((s) => (s.id === show.id ? make(s) : s)) }; }, merge && `${show.id} ${merge}`); }, [commit, change, show.id]);
@@ -44,7 +45,7 @@ export function Song({ doc, known, change, commit, show, song: listed, attempt, 
     if (a) { setShow(({ edited, ...s }) => ({ ...s, ...a })); setPartId(null); say(a.sure ? `${a.parts.length} parts found` : 'Not sure about the parts. Please check them'); }
   };
 
-  const all = useMemo(() => tracksOf(doc.lights), [doc.lights]);
+  const all = useMemo(() => namedTracks(tracksOf(doc.lights), doc.wired, known.means), [doc.lights, doc.wired, known.means]);
   /** The show as SoundSwitch made it. When ours is in the project already, the first one has to be written there again. */
   const goBack = () => {
     if (inFile) setShow(({ parts, sure, edited, ...s }) => ({ ...s, blocks: partsOf(original.show, from.venue, editable(doc.lights, original.show, from.venue)) })); else change((d) => ({ ...d, shows: d.shows.filter((s) => s.id !== show.id) }));
@@ -69,7 +70,7 @@ export function Song({ doc, known, change, commit, show, song: listed, attempt, 
       {stages.length > 1 && <select aria-label="Stage" value={stage.id} onChange={(e) => setStageId(e.target.value)}>{stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
       <Choice label="View" value={view} onChange={setView} list={[['front', 'Front'], ['top', 'Top'], ['channels', 'Channels']]} small /><button className="icon" aria-label="Full screen" title="Full screen" onClick={(e) => { e.currentTarget.blur(); screen.current.requestFullscreen(); }}><Icon n="full" /></button>
     </div>
-    <div className="watch" ref={screen}>{view === 'channels' ? <Channels {...{ lights: doc.lights, known, values }} /> : <StageView {...{ stage, lights: doc.lights, means: known.means, view, frame, running: player.playing }} />}{!doc.lights.length && <div className="card small"><p>No lights yet.</p><button className="main" onClick={() => go('stage')}>Add lights</button></div>}{wrong && <div className="card small" role="alert"><p>{wrong}</p></div>}<button className="leave" onClick={() => document.exitFullscreen()}>Exit full screen</button></div>
+    <div className="watch" ref={screen}>{view === 'channels' ? <Channels {...{ lights: doc.lights, wired: doc.wired, known, values }} /> : <StageView {...{ stage, lights: placed, means: known.means, view, frame, running: player.playing }} />}{!doc.lights.length && <div className="card small"><p>No lights yet.</p><button className="main" onClick={() => go('stage')}>Add lights</button></div>}{wrong && <div className="card small" role="alert"><p>{wrong}</p></div>}<button className="leave" onClick={() => document.exitFullscreen()}>Exit full screen</button></div>
     <Strip {...{ parts, part, setPartId, song, audio, player, beatOf, msOf, last, setDraft, draft, setParts }} />
     <div className="part-tools">{part && <>
       <Choice label="What to change" value={mode} onChange={setMode} list={[['look', 'Look'], ['beats', 'Beats'], ['details', 'Details']]} />
