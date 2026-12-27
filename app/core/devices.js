@@ -23,15 +23,23 @@ function unpacked([id, maker, name, codes, channels, modes]) {
   return { id, maker, name, codes, source: id.split('/')[0], modes: modes.map(([n, size, parts]) => ({ name: n, size, parts: parts.map(([x, own]) => ({ name: x, channels: own.map(([at, i, fine]) => ({ at, ...(fine === undefined ? {} : { fine }), ...list[i] })) })) })) };
 }
 
+/** The libraries write a maker in different ways, such as "Chauvet" and "Chauvet DJ". The one that most devices have is for all of them. */
+function oneName(makers) {
+  const key = (t) => (words(t).includes('professional') ? `${makerOf(t)} professional` : makerOf(t)), times = new Map();
+  for (const m of makers) { const k = key(m), t = times.get(k) ?? times.set(k, new Map()).get(k); t.set(m, (t.get(m) ?? 0) + 1); }
+  return (m) => [...times.get(key(m))].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+}
 let all = null;
 /** Beside this file while testing, beside the program in the app. */
 const FILE = () => [path.join(import.meta.dirname, 'devices.json'), path.join(import.meta.dirname, '../library/devices.json')].find((f) => fs.existsSync(f));
 const entry = (id, maker, name, codes) => ({ id, maker, name, codes, by: makerOf(maker), called: plain(name), words: words(name), keys: codes.map(plain).filter((c) => c.length > 4 && /\d/.test(c)), text: `${maker} ${name} ${codes.join(' ')}`.toLowerCase() });
 function library() {
   if (all) return all;
-  const raw = new Map(), list = [], add = (id, maker, name, codes, get) => { raw.set(id, get); list.push(entry(id, maker, name, codes)); };
+  const raw = new Map(), list = [], files = JSON.parse(fs.readFileSync(FILE(), 'utf8')).devices, named = oneName([...OWN.map((d) => d.maker), ...files.map((x) => x[1])]);
+  // One spelling is shown, and every spelling is found.
+  const add = (id, by, name, codes, get) => { const maker = named(by), e = entry(id, maker, name, codes); raw.set(id, () => { const d = get(); return d.maker === maker ? d : { ...d, maker }; }); list.push(maker === by ? e : { ...e, text: `${by.toLowerCase()} ${e.text}` }); };
   for (const d of OWN) add(d.id, d.maker, d.name, d.codes, () => d);
-  for (const x of JSON.parse(fs.readFileSync(FILE(), 'utf8')).devices) add(x[0], x[1], x[2], x[3], () => unpacked(x));
+  for (const x of files) add(x[0], x[1], x[2], x[3], () => unpacked(x));
   return (all = { raw, list });
 }
 /** The devices that the person made (see mine.js), and the same as they are looked for. They come before all others. */

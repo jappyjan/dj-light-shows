@@ -31,7 +31,7 @@ export function MakeDevice({ start = {}, for_ = null, close, done }) {
   useEffect(() => {
     const was = seen.current, box = [...document.querySelectorAll('dialog[open]')].at(-1), to = (what) => box?.querySelector(what)?.focus();
     seen.current = { step, at, leaving };
-    if (leaving && !was.leaving) to('.foot button'); else if (was.leaving && !leaving) to('.foot .leave-it'); else if (at !== was.at) to(at === null ? `[aria-label="Values of channel ${was.at + 1}"]` : '.making-main input, .making-main button'); else if (step !== was.step) to(step === 'channels' ? '.making-table select' : 'input');
+    if (leaving && !was.leaving) to('.foot button'); else if (was.leaving && !leaving) to('.foot .leave-it, .foot .main'); else if (at !== was.at) to(at === null ? `[aria-label="Values of channel ${was.at + 1}"]` : '.making-main input, .making-main button'); else if (step !== was.step) to(step === 'channels' ? '.making-table select' : 'input');
   }, [step, at, leaving]);
   const leave = () => { if (device !== first.current) setLeaving(true); else close(); };
   const save = async () => { setBusy(true); try { await done(await api.keepDevice(device, for_)); } catch (e) { setWrong(e.message); setBusy(false); } };

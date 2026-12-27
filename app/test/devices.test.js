@@ -41,6 +41,7 @@ test('a search finds devices by maker, name and model code', () => {
   const t = performance.now();
   for (const x of ['a', 'led', 'chauvet dj', 'moving head']) searchDevices(x);
   assert.ok(performance.now() - t < 400, 'quick enough to search while typing');
+  const makers = new Set(allDevices().map((d) => d.maker)); assert.ok(makers.has('Chauvet') && !makers.has('Chauvet DJ'), 'a maker has one spelling'); assert.ok(searchDevices('chauvet dj gigbar').found.length, 'and is found by every spelling');
 });
 test('the bar with 52 channels is the EU version, and not the older one or the one for the US', () => {
   const name = 'GigBar Move ILS (EU) 52 ch - made up', of = (l) => recognise(l, { maker: 'Chauvet', name }), l = lightFrom(mode(GIG, 52), 3, 'Bar', 0);
