@@ -32,13 +32,15 @@ npm start
    ![Search for a light](../docs/pictures/search.png)
 
    In a project that you open, the app recognises lights by their maker, name and channels, and only when there is no doubt. Click on a light to
-   see what the app takes it for. "Change" picks another one, "Not this device" none. This is only for the picture and for choosing
+   see what the app takes it for. "Change…" picks another one, "Not this device" none, and "Let the app find it" goes back to what the app
+   recognised. This is only for the picture and for choosing
    by name: nothing in the SoundSwitch project changes.
 
    **Is it not in the list? Make your own device.** Give it a name and say what its channels do. That is enough. If you like, go on with what the
    values mean, with a picture for every pattern (also one of your own), colours, directions and speeds, and try them at once.
    Lights with several parts and modes work too, and you can start from a copy of any device. Your devices stay when the app is
-   updated, and a saved project has those that it uses with it.
+   updated, and a saved project has those that it uses with it. When you change or delete one, the project says "Unsaved changes", and saving
+   brings its copy up to date.
 
    ![Your own device](../docs/pictures/own-device.png)
 

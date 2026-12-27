@@ -38,7 +38,8 @@ recognised by itself is not written. Nothing of this is in the `.ssproj`, and ch
 always win; the device only fills the gaps.
 
 Devices that a person made are in `~/Library/Application Support/DJ Light Shows/my-devices.json` on the Mac, with ids that begin with `mine/`. Pictures of
-patterns are inside, as small PNGs. `project.json` has a copy of those that were chosen for its lights, in `made`. Another Mac takes them
+patterns are inside, as small PNGs. `project.json` has a copy of those that were chosen for its lights, in `made`, brought up to date
+whenever the project is saved. Another Mac takes them
 over when it opens the project, unless it has that device already: then its own stays as it is.
 
 Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.

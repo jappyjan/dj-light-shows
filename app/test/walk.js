@@ -123,8 +123,10 @@ if (part === 'scratch') {
 
   // Nothing found: a simple one, made in a moment
   await button('Add a light').click(); await search.fill('Starfall 5'); await panel.getByText('Nothing found for').waitFor(); await shot('42-nothing');
-  await panel.locator('.nothing').getByRole('button', { name: 'Make your own device…' }).click(); assert.equal(await field('Name').inputValue(), 'Starfall 5'); await field('How many channels').fill('5'); await shot('43-own-name'); await press('Next');
+  await panel.locator('.nothing').getByRole('button', { name: 'Make your own device…' }).click(); assert.equal(await field('Name').inputValue(), 'Starfall 5'); await field('How many channels').fill('5'); await shot('43-own-name'); await press('Next'); assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'What channel 1 does', 'the keyboard goes along');
   for (const [i, does] of ['brightness', 'red', 'green', 'blue', 'strobe'].entries()) await choice(`What channel ${i + 1} does`).selectOption(does);
+  // On the way from 5 to 12 the number is 1 for a moment. Nothing may be lost by that.
+  await press('It has several parts or modes'); await field('Channels').press('Meta+a'); await page.keyboard.type('12'); await field('Channels').press('Meta+a'); await page.keyboard.type('5'); assert.equal(await choice('What channel 5 does').inputValue(), 'strobe'); assert.equal(await sheet.locator('.making-table tbody tr').count(), 5);
   await page.waitForTimeout(200); await shot('44-own-simple'); await press('Save device'); await button('Next').click(); await place();
 
   // A big one with everything, typed like from a manual: first what comes only once, the rest as copies
@@ -175,23 +177,24 @@ if (part === 'scratch') {
   await page.emulateMedia({ reducedMotion: 'reduce' }); set(looks.flashing); await dmx(); assert.ok(await page.locator('[data-strobe=on]').count() >= 6); await page.waitForTimeout(300); await shot('57-live-less-movement'); await page.emulateMedia({ reducedMotion: 'no-preference' }); set(looks.quiet); set({ 41: 25 }); await dmx();
 
   // A picture of one's own for a pattern
-  fs.writeFileSync(at('arrow.svg'), drawnPattern); fs.writeFileSync(at('notes.txt'), 'no picture'); fs.writeFileSync(at('broken.png'), 'no picture');
+  fs.writeFileSync(at('one-colour.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><rect width="99" height="99" fill="#fdfdfd"/></svg>'); fs.writeFileSync(at('arrow.svg'), drawnPattern); fs.writeFileSync(at('notes.txt'), 'no picture'); fs.writeFileSync(at('broken.png'), 'no picture');
   await go('Stage'); await page.locator('.list button', { hasText: 'Big bar' }).click(); await button('Edit device…').click(); await sheet.getByRole('button', { name: 'Values of channel 41', exact: true }).click(); const third = sheet.locator('.values > li').nth(3); await third.getByRole('button', { name: 'Picture' }).click();
-  for (const n of ['notes.txt', 'broken.png']) { await sheet.locator('input[type=file]').setInputFiles(at(n)); await third.getByText('not a picture that can be used').waitFor(); }
+  for (const n of ['notes.txt', 'broken.png']) { await sheet.locator('input[type=file]').setInputFiles(at(n)); await third.getByText('not a picture that can be used').waitFor(); } await sheet.locator('input[type=file]').setInputFiles(at('one-colour.svg')); await third.getByText('only one colour').waitFor();
   await sheet.locator('input[type=file]').setInputFiles(at('arrow.svg')); await third.getByRole('button', { name: 'Your picture 1' }).waitFor(); await page.waitForTimeout(200); await shot('51-own-picture'); await press('Back to the channels'); await press('Save');
   await go('Live'); set({ 41: 20 }); await dmx(); await dmx(); await page.waitForTimeout(150); assert.deepEqual((await drawn()).map((b) => b[0][2]), ['swirl', 'own0']); await shot('52-live-own-picture'); clearInterval(sending); player.close();
 
   // Choosing by name in a show
   await go('Songs'); song('night.mp3', 'Night Bus', 124, 250, 55); await choose(at('night.mp3')); await button('Add songs').click(); await button(/^Night Bus/).click(); await button('Make a show').click(); await page.locator('.part').first().waitFor();
   await button('House party').click(); await button('Beats').click(); await button('More rows').click(); const line = (await page.locator('.lane').evaluateAll((l) => l.map((x) => x.dataset.track))).find((t) => /^Spot 1.*Big bar.*Gobo wheel/.test(t)); await draw(line, 0, 8);
-  await page.locator('.named').getByRole('button', { name: 'Gobo 3', exact: true }).click(); assert.equal(await row(line).locator('.block').textContent(), 'Gobo 3'); const v3 = Number(await page.getByLabel('Value, 0 to 255').inputValue()); assert.ok(v3 >= 18 && v3 <= 23); { const r = await page.locator('.ruler').boundingBox(), l = await row(line).boundingBox(); await page.mouse.click(l.x + l.width * 0.27, r.y + r.height / 2); } await page.waitForTimeout(300); await shot('53-by-name');
+  await page.locator('.named').getByRole('button', { name: 'Gobo 3', exact: true }).click(); assert.equal(await row(line).locator('.block').textContent(), 'Gobo 3'); await page.keyboard.press('Escape'); await row(line).locator('.block').click(); assert.equal(await row(line).locator('.block[aria-pressed=true]').count(), 1, 'a click chooses a block with a text'); assert.equal(await row(line).locator('.block').count(), 1); const v3 = Number(await page.getByLabel('Value, 0 to 255').inputValue()); assert.ok(v3 >= 18 && v3 <= 23); { const r = await page.locator('.ruler').boundingBox(), l = await row(line).boundingBox(); await page.mouse.click(l.x + l.width * 0.27, r.y + r.height / 2); } await page.waitForTimeout(300); await shot('53-by-name');
   await page.locator('.tools').getByRole('button', { name: 'Channels' }).click(); await page.waitForTimeout(200); assert.deepEqual(await says(112), [String(v3), 'Gobo 3']); await shot('54-channels-in-show'); await page.locator('.tools').getByRole('button', { name: 'Front' }).click();
 
   // Saved, opened on another Mac, and deleted
   await choose(at('stick')); await save(); const dir = project(at('stick/SoundSwitch')), lights = openedProject(openBase(dir)).lights; assert.deepEqual(lights.map((l) => [l.size, l.parts.length]), [[52, 8], [6, 1], [2, 1], [2, 1], [2, 1], [2, 1], [5, 1], [52, 8]]);
   const files = all(at('stick')); await quit(); fs.rmSync(at('user'), { recursive: true, force: true }); await launch(); again(); await choose(at('stick')); await button(/^Open location/).click(); await go('Stage'); await page.locator('.list button', { hasText: 'Big bar' }).click(); await panel.getByText('Made by you').waitFor(); await shot('55-light-panel');
   await button('Back').first().click(); await button('Add a light').click(); await panel.locator('.found button', { hasText: 'Big bar' }).click(); await button('Delete device…').click(); await sheet.getByText('1 light in this project is this device').waitFor(); await shot('56-delete'); await press('Delete');
-  await button('Back').first().click(); await page.locator('.list button', { hasText: 'Big bar' }).click(); await panel.getByText('Not known').waitFor(); await page.locator('.saved', { hasText: /^Saved$/ }).waitFor(); assert.deepEqual(changed(files, all(at('stick'))), [], 'devices of your own change nothing in a project');
+  await panel.getByRole('heading', { name: 'What is it?' }).waitFor(); await button('Back').first().click(); await page.locator('.list button', { hasText: 'Big bar' }).click(); await panel.getByText('Not known').waitFor(); await page.locator('.saved', { hasText: 'Unsaved changes' }).waitFor(); assert.deepEqual(changed(files, all(at('stick'))), []);
+  await save(); assert.deepEqual(changed(files, all(at('stick'))).map((n) => path.basename(n)), ['project.json'], 'a device of your own is only in the file of the app');
 } else {
   const sun = song('sun.mp3', 'Morning Sun', 128, 400, 62), old = song('old.mp3', 'Old Street', 120, 100, 49), harbour = song('harbour.mp3', 'Harbour Lights', 126, 180, 52);
   demoProject(at('stick'), [sun, old, harbour]); demoSong(at('stick/Night Bus.mp3'), { title: 'Night Bus', bpm: 124, first: 250 });
