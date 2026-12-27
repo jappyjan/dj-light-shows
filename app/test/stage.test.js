@@ -90,6 +90,9 @@ test('every light is on every stage, and nowhere on top of another', () => {
   const more = [...lights, par(100, 400), par(101, 404), par(102, 408)], [grown] = fitStages([first], more), places = Object.values(grown.places).map((p) => `${p.x} ${p.y} ${p.z}`);
   assert.equal(new Set(places).size, more.length); assert.deepEqual(grown.places[4], first.places[4]);
   assert.equal(fitStages([grown], lights)[0].places[100], undefined);
+  // A wide one goes where it fits, not where the middle of a gap between others is.
+  const room = { ...defaultStage([par(1)]), places: {} }, two = freePlaces(room, [partyBar(), { ...partyBar(), id: 98 }, par(99)]), [a, b, c] = Object.values(two).map((p) => p.x).sort((x, y) => x - y);
+  assert.ok(b - a > 0.34 && c - b > 0.34 && Math.abs(two[partyBar().id].x - two[98].x) >= widthOf(partyBar()), `${[a, b, c]}`);
   const even = spread(first, [par(1), par(2), par(3), par(4)], 'truss'); assert.deepEqual(Object.values(even).map((p) => p.x), [-3, -1, 1, 3]);
   assert.ok(Object.values(spread(first, [par(1), par(2)], null)).every((p) => p.y === 0 && !p.on));
   assert.equal(Object.keys(freePlaces({ items: [], places: {} }, more)).length, more.length);

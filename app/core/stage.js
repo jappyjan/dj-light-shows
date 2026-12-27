@@ -100,16 +100,26 @@ export const widthOf = (light) => (light.parts.length > 1 ? light.parts.length *
 export const partOffset = (light, i) => (i - (light.parts.length - 1) / 2) * space(light);
 
 const placed = (stage, id, on, more = {}) => { const p = { turn: 0, hang: true, x: 0, y: 0, z: 0, ...more, on }; return { ...p, ...spot(stage, p) }; };
-/** Free places for lights that have none: on a truss, stand or T-bar where there is one, others on the floor. */
-export function freePlaces(stage, lights) {
-  const out = {}, carriers = stage.items.filter((i) => i.kind === 'truss' || i.kind === 'tbar'), taken = new Map(carriers.map((i) => [i.id, Object.values(stage.places).filter((p) => p.on?.item === i.id).map((p) => p.on.s)]));
+/** Free places for lights that have none: on a truss, stand or T-bar where there is one, others on the floor. `all` has the lights that hang there already, to know how wide they are. */
+export function freePlaces(stage, lights, all = lights) {
+  const wide = new Map(all.map((l) => [String(l.id), widthOf(l)])), carriers = stage.items.filter((i) => i.kind === 'truss' || i.kind === 'tbar');
+  const out = {}, taken = new Map(carriers.map((i) => [i.id, Object.entries(stage.places).filter(([, p]) => p.on?.item === i.id).map(([id, p]) => ({ s: p.on.s, half: (wide.get(id) ?? 0.34) / 2 }))]));
   let floor = Object.values(stage.places).filter((p) => !p.on && p.y < 0.5).length;
   for (const l of lights) {
     if (!FLOOR.has(pictureKind(l)) && carriers.length) {
-      // The middle of the widest gap that is left.
+      // The middle of the widest gap that is left. One where the light fits comes before every other.
+      const half = widthOf(l) / 2;
       let best = null;
-      for (const i of carriers) { const s = [0, ...taken.get(i.id).slice().sort((a, b) => a - b), 1]; if (s.length === 2) { best = best && best.gap >= i.w ? best : { i, s: 0.5, gap: i.w }; continue; } s.slice(1).forEach((z, k) => { const edge = k === 0 || k === s.length - 2, gap = (z - s[k]) * i.w * (edge ? 1 : 0.5); if (!best || gap > best.gap + 1e-9) best = { i, gap, s: edge ? (k === 0 ? z / 3 : s[k] + (1 - s[k]) * 2 / 3) : (z + s[k]) / 2 }; }); }
-      taken.get(best.i.id).push(best.s);
+      const offer = (i, x, free, gap) => { const fits = free >= 2 * half - 1e-9; if (!best || (fits && !best.fits) || (fits === best.fits && gap > best.gap + 1e-9)) best = { i, s: clamp(x / i.w, 0, 1), gap, fits }; };
+      for (const i of carriers) {
+        const on = taken.get(i.id).slice().sort((a, b) => a.s - b.s), last = on.at(-1);
+        if (!last) { offer(i, i.w / 2, i.w, i.w); continue; }
+        const left = on[0].s * i.w - on[0].half, right = i.w - last.s * i.w - last.half;
+        offer(i, Math.max(half, Math.min(on[0].s * i.w / 3, left - half)), left, on[0].s * i.w);
+        on.slice(1).forEach((z, k) => { const from = on[k].s * i.w + on[k].half, to = z.s * i.w - z.half; offer(i, (from + to) / 2, to - from, (z.s - on[k].s) * i.w / 2); });
+        offer(i, i.w - Math.max(half, Math.min((1 - last.s) * i.w / 3, right - half)), right, (1 - last.s) * i.w);
+      }
+      taken.get(best.i.id).push({ s: best.s, half });
       out[l.id] = placed(stage, l.id, { item: best.i.id, s: tidy(best.s) });
     } else { const side = floor % 2 ? 1 : -1, n = Math.floor(floor / 2); out[l.id] = { x: tidy(side * Math.max(0.5, 3.6 - n * 0.8)), y: 0, z: tidy(1.6 + (n % 3) * 0.5), turn: 0, hang: false, on: null }; floor++; }
   }
@@ -126,7 +136,7 @@ export function defaultStage(lights, name = 'Main stage') {
   const stage = { id: 'first', name, items: [newItem('truss', 'truss', { w: 8, y: 3.2 }), newItem('tower', 'tower-left', { x: -4, h: 3.2 }), newItem('tower', 'tower-right', { x: 4, h: 3.2 }), newItem('desk', 'desk'), newItem('crowd', 'crowd')], places: {} };
   const up = lights.filter((l) => !FLOOR.has(pictureKind(l))), down = lights.filter((l) => FLOOR.has(pictureKind(l)));
   stage.places = { ...spread(stage, up, 'truss') };
-  stage.places = { ...stage.places, ...freePlaces(stage, down) };
+  stage.places = { ...stage.places, ...freePlaces(stage, down, lights) };
   return stage;
 }
 /** Every stage with every light in it, and no light that is gone. The same object when nothing had to be done. */
@@ -138,7 +148,7 @@ export function fitStages(stages, lights) {
     if (!missing.length && !gone.length) return s;
     changed = true;
     const left = { ...s, places: Object.fromEntries(Object.entries(s.places).filter(([id]) => ids.has(id))) };
-    return { ...left, places: { ...left.places, ...freePlaces(left, missing) } };
+    return { ...left, places: { ...left.places, ...freePlaces(left, missing, lights) } };
   });
   return changed ? out : stages;
 }
