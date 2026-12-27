@@ -14,7 +14,7 @@ import { useSeen } from './see.js';
 
 const ALL = { id: 'all', name: 'All lights', kind: 'colour', dims: true, lamps: [] };
 
-export function Song({ doc, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
+export function Song({ doc, known, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
   const [original, setOriginal] = useState(null), [sound, setSound] = useState({ file: null }), [auto, setAuto] = useState(null), [mode, setMode] = useState('look'), [partId, setPartId] = useState(null), [view, setView] = useState('front'), [draft, setDraft] = useState(null), [finding, setFinding] = useState(false), [, redraw] = useReducer((n) => n + 1, 0), clock = useRef(null), screen = useRef(null);
   const from = show.from, song = useMemo(() => (original ? { ...listed, first: original.first, bpm: original.bpm, ms: Math.max(listed.ms, original.end) } : listed), [listed, original]);
   const setShow = useCallback((make, merge) => { const into = commit(); change((d) => { const c = into(d); return { ...c, shows: c.shows.map((s) => (s.id === show.id ? make(s) : s)) }; }, merge && `${show.id} ${merge}`); }, [commit, change, show.id]);
@@ -55,7 +55,7 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
   /** Every light, or part of a light, that gets a row. */
   const rows = useMemo(() => { const looks = tracks.filter(isLook), have = new Set(looks.map((t) => t.row)); return [...looks, ...tracks.filter((t) => t.kind === 'position' && !have.has(t.row)).map((t) => ({ ...t, id: String(t.row), name: t.of, kind: 'none', extra: false }))]; }, [tracks]);
   const everyone = useMemo(() => ({ ...ALL, lamps: [...new Set(rows.flatMap((t) => (t.risky ? [] : t.lamps ?? [])))], moves: rows.some((t) => t.moves && !t.risky) }), [rows]);
-  const { at, picture, wrong } = useSeen(doc, loading ? null : show, song), frame = useCallback(() => at(player.position()), [at, player]);
+  const { at, picture, wrong } = useSeen(doc, known, loading ? null : show, song), frame = useCallback(() => at(player.position()), [at, player]);
   useFrame(player, (ms) => { if (clock.current) clock.current.textContent = `${time(ms)} / ${time(song.ms)}`; });
   useKey((e) => { if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen(); if (e.key === ' ' && !typing(e) && (mouse || !e.target.closest('button, summary, [role=slider]')) && !document.querySelector('dialog[open]')) { e.preventDefault(); player.toggle(); } });
 
@@ -68,7 +68,7 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
       {stages.length > 1 && <select aria-label="Stage" value={stage.id} onChange={(e) => setStageId(e.target.value)}>{stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
       <Choice label="View" value={view} onChange={setView} list={[['front', 'Front'], ['top', 'Top']]} small /><button className="icon" aria-label="Full screen" title="Full screen" onClick={(e) => { e.currentTarget.blur(); screen.current.requestFullscreen(); }}><Icon n="full" /></button>
     </div>
-    <div className="watch" ref={screen}><StageView {...{ stage, lights: doc.lights, view, frame, running: player.playing }} />{!doc.lights.length && <div className="card small"><p>No lights yet.</p><button className="main" onClick={() => go('stage')}>Add lights</button></div>}{wrong && <div className="card small" role="alert"><p>{wrong}</p></div>}<button className="leave" onClick={() => document.exitFullscreen()}>Exit full screen</button></div>
+    <div className="watch" ref={screen}><StageView {...{ stage, lights: doc.lights, means: known.means, view, frame, running: player.playing }} />{!doc.lights.length && <div className="card small"><p>No lights yet.</p><button className="main" onClick={() => go('stage')}>Add lights</button></div>}{wrong && <div className="card small" role="alert"><p>{wrong}</p></div>}<button className="leave" onClick={() => document.exitFullscreen()}>Exit full screen</button></div>
     <Strip {...{ parts, part, setPartId, song, audio, player, beatOf, msOf, last, setDraft, draft, setParts }} />
     <div className="part-tools">{part && <>
       <Choice label="What to change" value={mode} onChange={setMode} list={[['look', 'Look'], ['beats', 'Beats'], ['details', 'Details']]} />
@@ -81,7 +81,7 @@ export function Song({ doc, change, commit, show, song: listed, attempt, say, as
     </div>
     <div className="lower">{part && !loading && <>
       {mode === 'look' && <LookPanel key={part.id} {...{ part, setPart, rows, everyone, moods, positions: doc.positions, recorded: !!from }} />}
-      {mode === 'beats' && <Beats {...{ doc, show, setShow, song, part, tracks, rows, everyone, player, beatOf, msOf, last, picture, original, say, cues, go }} />}
+      {mode === 'beats' && <Beats {...{ doc, known, show, setShow, song, part, tracks, rows, everyone, player, beatOf, msOf, last, picture, original, say, cues, go }} />}
       {mode === 'details' && <Details {...{ song, listed, setSong, setTempo, audio, player, attempt, say, original, mine: doc.shows.some((s) => s.id === show.id), still: from ? all.filter((t) => !t.extra && !tracks.includes(t)) : [], goBack }} />}</>}</div>
   </section>;
 }

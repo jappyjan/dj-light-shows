@@ -1,6 +1,7 @@
 // The drawing of a stage and its lights, from the front or from above. Used for setting it up, while editing and live.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { beam, flickers, KINDS, overhang, partOffset, pictureKind, rail, seen, spot, still, widthOf } from '../core/stage.js';
+import { moment } from '../core/motion.js';
+import { beam, drawnAs, flickers, KINDS, overhang, partOffset, pictureKind, rail, seen, spot, still, widthOf } from '../core/stage.js';
 import { calm } from './parts.jsx';
 
 /** A picture of a light, 64 by 64. The lens takes --c (colour) and --l (brightness). */
@@ -14,6 +15,7 @@ export function Fixture({ kind, size = 64 }) {
     lamp: <><path d="M12 14h40v3H12zM16 16h4v14h-4zM44 16h4v14h-4z" fill={edge} /><rect x="14" y="20" width="36" height="32" rx="6" fill={body} stroke={edge} />{lens(32, 36, 12)}</>,
     hazer: <><path d="M8 24q-4-7 4-9 2-8 10-5 7-5 11 3 8 0 5 7" fill="#c9ccd6" style={{ opacity: 'calc(.15 + .75 * var(--l,.5))' }} /><rect x="8" y="29" width="48" height="24" rx="3" fill={body} stroke={edge} /><rect x="14" y="21" width="15" height="9" rx="2" fill={edge} /><path d="M36 36h14M36 41h14M36 46h14" stroke={edge} strokeWidth="2" /><circle cx="20" cy="41" r="4" fill="#0c0c10" stroke={edge} /></>,
     laser: <><rect x="12" y="24" width="40" height="28" rx="3" fill={body} stroke={edge} /><circle cx="32" cy="38" r="8" fill="#0c0c10" stroke={edge} /><circle cx="32" cy="38" r="4" fill="var(--c,#33e06f)" style={shine} /></>,
+    derby: <><path d="M12 12h40v3H12z" fill={edge} /><rect x="14" y="14" width="36" height="16" rx="3" fill={body} stroke={edge} /><path d="M12 30h40a20 22 0 0 1-40 0z" fill={body} stroke={edge} />{[[21, 35], [32, 36], [43, 35], [26, 44], [38, 44]].map(([x, y]) => lens(x, y, 4.2))}</>,
     switch: <><rect x="10" y="16" width="44" height="34" rx="4" fill={body} stroke={edge} />{[[22, 27], [42, 27], [22, 40], [42, 40]].map(([x, y]) => <g key={`${x}${y}`}><rect x={x - 6} y={y - 4} width="12" height="8" rx="4" fill="#0c0c10" stroke={edge} /><circle cx={x + 2} cy={y} r="2.6" fill="var(--c,#7ee0a6)" style={shine} /></g>)}</>,
     other: <><rect x="12" y="18" width="40" height="30" rx="4" fill={body} stroke={edge} />{lens(32, 33, 7)}</>,
   }[kind]}</svg>;
@@ -54,24 +56,37 @@ function Ray({ kind, top, fill }) {
   const glow = `url(#${fill}g)`, ray = `url(#${fill}b)`;
   if (kind === 'uv') return <ellipse rx={top ? 150 : 210} ry={top ? 110 : 140} fill={glow} />;
   if (kind === 'hazer') return <g fill={glow}><ellipse cx="-60" cy="-60" rx="190" ry="70" /><ellipse cx="70" cy="-110" rx="150" ry="50" /></g>;
-  if (kind === 'laser') return <g stroke="currentColor" strokeWidth="2.5">{[-50, -30, -10, 10, 30, 50].map((a) => <path key={a} d="M0 0V430" transform={`rotate(${a})`} />)}</g>;
+  if (kind === 'laser') return <g className="rays" stroke="currentColor" strokeWidth="2.5">{FAN.map((a) => <path key={a} d="M0 0V430" transform={`rotate(${a})`} />)}</g>;
+  if (kind === 'derby') return <g className="rays" fill={ray}>{ROUND.map((n) => <path key={n} d={top ? 'M-3 4H3L20 280H-20z' : 'M-3 6H3L22 380H-22z'} transform={`rotate(${(n - 3) * 17})`} />)}</g>;
   if (kind === 'switch') return <circle r="34" fill={glow} />;
   if (kind === 'other' || kind === 'lamp') return <><ellipse rx="70" ry="70" fill={glow} />{!top && <path d="M-8 6H8L90 330H-90z" fill={ray} />}</>;
   if (top) return <path d={kind === 'mover' ? 'M-5 6H5L40 300H-40z' : 'M-9 6H9L80 240H-80z'} fill={ray} />;
   return <path d={kind === 'bar' ? 'M-46 8H46L140 330H-140z' : kind === 'mover' ? 'M-6 8H6L42 420H-42z' : 'M-9 8H9L100 360H-100z'} fill={ray} />;
 }
 
+const FAN = [-50, -30, -10, 10, 30, 50], ROUND = [0, 1, 2, 3, 4, 5, 6];
+/** The patterns in a beam, drawn for this app: 100 by 100 around their middle. They are not the exact pictures in a device. */
+const round = (n, go) => Array.from({ length: n }, (_, i) => <g key={i} transform={`rotate(${i * 360 / n})`}>{go(i)}</g>), curl = (turns, r) => Array.from({ length: 49 }, (_, i) => { const a = i / 48 * turns * 2 * Math.PI, d = i / 48 * r; return `${i ? 'L' : 'M'}${(d * Math.cos(a)).toFixed(1)} ${(d * Math.sin(a)).toFixed(1)}`; }).join('');
+const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 7, strokeLinecap: 'round' };
+export const GOBOS = {
+  dots: round(9, () => <circle cy="-37" r="8" />), blades: round(6, () => <path d="M0 -7Q22 -14 24 -44Q2 -38 0 -7z" />), swirl: <g {...line} strokeWidth="10">{round(3, () => <path d="M0 -4Q30 -12 20 -40" />)}</g>,
+  star: <><circle r="7" />{round(5, () => <><circle cy="-19" r="5.5" /><circle cy="-31" r="4.5" /><circle cy="-42" r="3.5" /></>)}</>, circles: <g {...line}>{round(4, () => <circle cy="-23" r="15" />)}</g>, coil: <path {...line} d={curl(3, 44)} />,
+  trefoil: <g {...line}>{round(3, () => <path d="M0 0C-30 -22 -20 -46 0 -46S30 -22 0 0z" />)}</g>, ring: <circle {...line} strokeWidth="5" r="41" />, flower: round(6, () => <ellipse cy="-27" rx="10" ry="18" />),
+  any: <>{round(3, () => <path d="M-7 -14L9 -18L14 -40L-12 -36z" />)}{round(3, () => <circle cx="20" cy="-12" r="6" />)}</>,
+};
+const Gobos = ({ id }) => Object.entries(GOBOS).map(([k, g]) => <symbol key={k} id={`${id}gobo-${k}`} viewBox="-50 -50 100 100" overflow="visible"><g fill="currentColor">{g}</g></symbol>);
+
 /**
- * One view of a stage. `frame()` gives a Map from row to what that part does right now (see core/dmx.js), and is asked again while `running`.
+ * One view of a stage. `means` says what is known about the values (see explain() in core/devices.js). `frame()` gives a Map from row to what that part does right now (see core/dmx.js), and is asked again while `running`.
  * Everything about changing the stage is in `edit`: { chosen: Set, down, pull, focus, grips, box }. `within` is the stage that has to fit in, when that is another one.
  */
-export function StageView({ stage, lights, view = 'front', frame = null, running = false, edit = null, names = false, zoom = 1, move = [0, 0], dim = false, svgRef, label = 'Stage', children, ghost = null, within = stage }) {
+export function StageView({ stage, lights, means = null, view = 'front', frame = null, running = false, edit = null, names = false, zoom = 1, move = [0, 0], dim = false, svgRef, label = 'Stage', children, ghost = null, within = stage }) {
   const id = useId().replaceAll(':', ''), top = view === 'top', mine = useRef(null), svg = svgRef ?? mine, refs = useRef(new Map()), [room, setRoom] = useState([1000, 600]);
   useLayoutEffect(() => { const go = () => { const r = svg.current.getBoundingClientRect(); if (r.width && r.height) setRoom([r.width, r.height]); }, watch = new ResizeObserver(go); watch.observe(svg.current); go(); return () => watch.disconnect(); }, []);
   // Everything fits in at zoom 1, whatever the shape of the space is.
   const [x0, x1, y0, y1] = useMemo(() => bounds(within, top), [within, top]), k = Math.min(room[0] / (x1 - x0), room[1] / (y1 - y0)) * zoom, w = room[0] / k, h = room[1] / k; let left = (x0 + x1) / 2 - w / 2 + move[0] * M, up = top || zoom > 1 ? (y0 + y1) / 2 - h / 2 + move[1] * M : y1 - h + (h - y1 + y0) * 0.3 + move[1] * M;
   const at = (p) => [p.x * M, top ? -p.z * M : -p.y * M], places = useMemo(() => new Map(lights.map((l) => { const p = stage.places[l.id]; return [l.id, p && { ...p, ...spot(stage, p) }]; })), [stage, lights]);
-  const kinds = useMemo(() => new Map(lights.flatMap((l) => l.parts.map((p) => [p.row, pictureKind(l, p)]))), [lights]);
+  const kinds = useMemo(() => new Map(lights.flatMap((l) => l.parts.map((p) => [p.row, drawnAs(l, p, means ?? undefined)]))), [lights, means]);
 
   // Names of lights that are close to each other go below one another.
   const size = Math.max(12, 13 / k), short = (n) => (n.length > 22 ? `${n.slice(0, 20).trim()}…` : n), levels = new Map(), put = [];
@@ -92,7 +107,7 @@ export function StageView({ stage, lights, view = 'front', frame = null, running
         const kind = kinds.get(p.row), special = kind === 'hazer' ? Math.max(s?.haze ?? 0, s?.smoke ?? 0, s?.level ?? 0) : kind === 'laser' ? Math.max(s?.laser ?? 0, s?.level ?? 0) : kind === 'switch' ? (s?.relays.some((r) => r.on) ? 1 : 0) : s?.level ?? 0;
         let mem = quick.current.get(p.row); if (!mem) quick.current.set(p.row, mem = still());
         // With less movement wanted, a light that goes on and off quickly stays on in its colour, and the strobe sign says what it really does.
-        const calmed = calm.matches && flickers(mem, special, t), flash = (s?.strobe > 0 && special > 0) || calmed, on = calmed ? mem.high : flash && !calm.matches && (t / 1000 * (3 + s.strobe * 15)) % 1 > 0.5 ? 0 : special, rgb = kind === 'laser' && !(s?.colour && s.colour.some((c) => c !== 255)) ? [51, 224, 111] : kind === 'switch' ? [126, 224, 166] : (calmed && special <= 0.15 && mem.colour) || (s?.colour ?? WHITE);
+        const calmed = calm.matches && flickers(mem, special, t), flash = (s?.strobe > 0 && special > 0) || calmed, m = s && moment(s, t, calm.matches), on = calmed ? mem.high : special * (m?.on ?? 1), rgb = kind === 'laser' && !(m?.colour && (m.colours || m.colour.some((c) => c !== 255))) ? [51, 224, 111] : kind === 'switch' ? [126, 224, 166] : (calmed && special <= 0.15 && mem.colour) || (m?.colour ?? WHITE);
         if (special > 0.15) mem.colour = rgb;
         el.style.setProperty('--c', `rgb(${rgb.join(' ')})`); el.style.setProperty('--l', now ? on.toFixed(3) : 0); el.style.color = `rgb(${rgb.join(' ')})`;
         const sign = el.querySelector('.relay'); if (sign) sign.dataset.on = s?.relays.some((r) => r.on) ? 'on' : '';
@@ -100,6 +115,17 @@ export function StageView({ stage, lights, view = 'front', frame = null, running
         ray.style.opacity = now ? (on * (kind === 'hazer' ? 0.7 : 0.95)).toFixed(3) : 0;
         ray.setAttribute('transform', ['uv', 'hazer', 'switch'].includes(kind) ? '' : `rotate(${b.angle.toFixed(1)}) scale(1 ${b.length.toFixed(2)})`);
         el.dataset.strobe = flash && calm.matches ? 'on' : '';
+        // Beams that turn: those in front are brighter than those behind, so it can be seen which way they go.
+        const rays = kind === 'laser' || kind === 'derby' ? ray.querySelector('.rays').children : [];
+        for (let i = 0; i < rays.length; i++) {
+          const c = m?.colours?.[i % m.colours.length], a = (m?.spin ?? 0) * Math.PI / 180 + i / rays.length * 2 * Math.PI;
+          if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
+        }
+        const gobo = el.querySelector('.gobo'), shape = s?.pattern && special > 0 ? s.pattern.shape : null;
+        if (gobo.dataset.shape !== (shape ?? '')) { gobo.dataset.shape = shape ?? ''; if (shape) gobo.firstChild.setAttribute('href', `#${id}gobo-${GOBOS[shape] ? shape : 'any'}`); }
+        if (shape) gobo.setAttribute('transform', `translate(${(m.sway * 1.1).toFixed(1)} ${top ? 235 : 300}) scale(1 ${(1 / b.length).toFixed(2)}) rotate(${(m.spin + m.sway).toFixed(1)})`);
+        const says = s?.text && (special > 0 || !s.pattern) ? s.text : '', text = el.querySelector('.says');
+        if (text.textContent !== says) text.textContent = says;
       }
     }
   };
@@ -116,7 +142,7 @@ export function StageView({ stage, lights, view = 'front', frame = null, running
       <Thing i={i} top={top} />{edit && ring}
       {i.label && <text y={top ? 5 : -i.h * M / 2 + 6} textAnchor="middle" className="stagename">{i.label}</text>}</g>; };
   return <div className={`stage${dim ? ' dim' : ''}`} data-view={view}><svg ref={svg} viewBox={`${left} ${up} ${w} ${h}`} style={{ fontSize: size }} role={edit ? 'group' : 'img'} aria-label={`${label}, ${top ? 'from above' : 'from the front'}`} onPointerDown={edit ? (e) => edit.down(e, null, view) : undefined}>
-    <defs>
+    <defs><Gobos id={id} />
       <linearGradient id={`${id}w`} x2="0" y2="1"><stop stopColor="#1b1a20" /><stop offset="1" stopColor="#0d0c10" /></linearGradient>
       {top && <pattern id={`${id}m`} width={M} height={M} patternUnits="userSpaceOnUse"><path d={`M${M} 0H0V${M}`} fill="none" stroke="#25232b" strokeWidth="2" /></pattern>}
     </defs>
@@ -133,7 +159,8 @@ export function StageView({ stage, lights, view = 'front', frame = null, running
           {l.parts.map((part, n) => <g key={part.row} data-row={part.row} transform={`translate(${many ? partOffset(l, n) * M : 0} ${top ? 0 : low})`} ref={(el) => { if (el) refs.current.set(part.row, el); else refs.current.delete(part.row); }} style={{ '--l': 0 }}>
             <g transform={`scale(${small}) ${flip && !['uv', 'hazer', 'switch', 'laser'].includes(kinds.get(part.row)) ? 'rotate(180)' : ''} translate(-32 ${flip ? -32 : top ? -32 : -52})`}><Fixture kind={kinds.get(part.row)} /></g>
             <path className="strobe" d="M4 -34L-12 -10H-3L-6 12L12 -14H2z" fill="#fff" stroke="#000" />
-            <g className="beam" color="inherit"><Beam kind={kinds.get(part.row)} top={top} fill={`${id}${part.row}`} /></g>
+            <g className="beam" color="inherit"><Beam kind={kinds.get(part.row)} top={top} fill={`${id}${part.row}`} /><g className="gobo" data-shape=""><use x="-46" y="-46" width="92" height="92" /></g></g>
+            <text className="says" y={top ? 26 : flip ? 34 : 18} fontSize={size * 0.86} textAnchor="middle" />
             {kinds.get(part.row) !== 'switch' && part.channels.some((c) => c.does === 'relay') && <circle className="relay" cx="14" cy={flip ? 14 : -26} r="5" />}
           </g>)}
         </g>

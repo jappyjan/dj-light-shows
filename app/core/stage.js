@@ -86,10 +86,18 @@ export function pictureKind(light, part = light.parts[0]) {
   if (has('relay')) return 'switch';
   return 'other';
 }
-const FLOOR = new Set(['uv', 'hazer', 'laser', 'switch', 'other']), SPACE = 0.32;
+/** The same with what is known about its values (see explain() in devices.js): something with beams that turn, and lamps of its own. */
+export function drawnAs(light, part, means = {}) {
+  const kind = pictureKind(light, part), says = (what) => part.channels.some((c) => c.does !== 'laser' && means[`${part.row}/${c.at}`]?.some((r) => r.what === what));
+  if (!means[`${part.row}/known`] || !['par', 'bar', 'lamp', 'other'].includes(kind)) return kind;
+  return says('turn') ? 'derby' : kind === 'other' && says('lamp') ? 'lamp' : kind;
+}
+const FLOOR = new Set(['uv', 'hazer', 'laser', 'switch', 'other']);
+/** How far the parts of a light are from each other. Many pixels sit closer together, or a light could be wider than the room. */
+const space = (light) => Math.min(0.32, 2.56 / light.parts.length);
 /** How wide a light is, in metres. One with several parts is a bar with all of them side by side. */
-export const widthOf = (light) => (light.parts.length > 1 ? light.parts.length * SPACE : { bar: 1, uv: 0.6 }[pictureKind(light)] ?? 0.34);
-export const partOffset = (light, i) => (i - (light.parts.length - 1) / 2) * SPACE;
+export const widthOf = (light) => (light.parts.length > 1 ? light.parts.length * space(light) : { bar: 1, uv: 0.6 }[pictureKind(light)] ?? 0.34);
+export const partOffset = (light, i) => (i - (light.parts.length - 1) / 2) * space(light);
 
 const placed = (stage, id, on, more = {}) => { const p = { turn: 0, hang: true, x: 0, y: 0, z: 0, ...more, on }; return { ...p, ...spot(stage, p) }; };
 /** Free places for lights that have none: on a truss, stand or T-bar where there is one, others on the floor. */

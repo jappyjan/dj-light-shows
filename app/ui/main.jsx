@@ -12,6 +12,7 @@ import { forgetAudio, Player, readAudio } from './audio.js';
 import { partsFrom } from './find.js';
 import { Live } from './live.jsx';
 import { Choice, Icon, newId, Sheet, TextField, useKey, useLatest, useTopSheet } from './parts.jsx';
+import { useKnown } from './see.js';
 import { Song } from './song.jsx';
 import { Songs } from './songs.jsx';
 import { Stage } from './stage.jsx';
@@ -67,7 +68,7 @@ function App() {
   // The last project opens again by itself.
   useEffect(() => { (async () => { const r = await attempt(async () => { const { reopen } = await api.start(); return reopen ? api.openRecent(reopen) : null; }); if (r) load(r); setReady(true); })(); }, []);
 
-  const tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
+  const known = useKnown(doc), tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
   /** Hazers, lasers and so on that will run, as one short line. */
   const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks, box.current.about.cues)))];
 
@@ -234,7 +235,7 @@ function App() {
   if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent }} />}{extras}</>;
 
   const wrong = problems(doc.lights).length > 0, show = open && (doc.shows.find((s) => s.song === open) ?? drafts[open]?.show), song = show && (doc.songs.find((s) => s.guid === open) ?? drafts[open]?.song);
-  const common = { doc, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
+  const common = { doc, known, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
   return <div className="shell">
     <header>
       <div className="place"><button className="icon" aria-label="All projects" title="All projects" onClick={home}><Icon n="back" /></button><span><b>{doc.name}</b><small title={state.about.location ?? undefined}>{state.about.location?.split('/').pop() ?? 'Not saved yet'}</small></span></div>

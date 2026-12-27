@@ -1,12 +1,13 @@
 // What the values of 512 channels mean for the lights, and which values a show gives them at a moment. The live picture while editing and the
 // live view of a player both go through `meaning`, so they show the same thing. The window uses this file.
 //
-// `ranges` says what the values of a channel stand for, where the light setup knows it: { "row/at": [{ from, to, argb, kind }] }.
+// `ranges`, for the values that are sent, is only what the light setup itself says: { "row/at": [{ from, to, argb, kind }] }. What the library
+// knows about a device is in `means`, and only counts for what the values look like.
 import { levelAt, lookAt } from './original.js';
 import { FULL } from './timeline.js';
 
 /** Kinds of ranges, as SoundSwitch numbers them. */
-const OPEN = 43, CLOSED = 44, STROBE = 46;
+const OPEN = 43, STROBE = 46;
 const WARM = [255, 227, 176], WHITE = [255, 255, 255];
 /** How the lamps beside red, green and blue look on a screen. */
 const LAMPS = { white: [255, 244, 229], amber: [255, 140, 26], uv: [123, 45, 255] };
@@ -18,34 +19,97 @@ const mixed = (rgb, share) => rgb.map((v, i) => Object.entries(LAMPS).reduce((n,
 export const screenColour = (colour, extra) => mixed([16, 8, 0].map((s) => (colour >>> s) & 255), (d) => ((extra >>> { amber: 24, white: 16, uv: 8 }[d]) & 255) / 255).map((v) => Math.min(255, Math.round(v)));
 const clamp = (x) => Math.max(0, Math.min(1, x));
 
-/** What every part of every light does, as a Map from row to { level, colour, strobe, pan, tilt, relays, haze, smoke, laser, gobo }. */
-export function meaning(values, lights, ranges = {}) {
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), LIT = ['red', 'green', 'blue', 'white', 'amber', 'uv'];
+/** How far a value is in its range, or how fast that is, from 0 to 1. */
+const within = (r, v) => { const x = (v - r.from) / Math.max(1, r.to - r.from); return r.speed === -1 ? 1 - x : r.speed ? x : 0.5; }, fast = (r, v) => Math.max(0.05, within(r, v));
+
+/**
+ * What every part of every light does, as a Map from row to
+ *   { level, colour, strobe, pan, tilt, relays, haze, smoke, laser, gobo }   and, where the values are known,
+ *   flash    how `strobe` goes: "strobe", "pulse" or "random"
+ *   colours  several at once, for a laser or a split colour
+ *   cycle    { way, speed } when it goes through colours by itself
+ *   pattern  { name, shape, shake, scroll }: what is in the beam
+ *   turn     how fast it turns, from -1 to 1. Below 0 is counterclockwise
+ *   text     what cannot be drawn, such as "Preset 3"
+ * `means` is from explain() in devices.js. How it moves is in motion.js.
+ */
+export function meaning(values, lights, means = {}) {
   const out = new Map();
-  for (const l of lights) for (const p of l.parts) out.set(p.row, partOf(values, l, p, ranges));
+  for (const l of lights) {
+    for (const p of l.parts) out.set(p.row, partOf(values, l, p, means));
+    // One part can dim all the others, and move them.
+    const lead = l.parts.find((p) => means[`${p.row}/master`]), m = lead && out.get(lead.row);
+    if (!m) continue;
+    for (const p of l.parts) if (p !== lead) {
+      const s = out.get(p.row);
+      if (m.macro) Object.assign(s, { colour: m.colour, colours: m.colours, cycle: m.cycle, level: 1 });
+      s.level *= m.level;
+      if (!s.strobe) { s.strobe = m.strobe; s.flash = m.flash; }
+      s.pan ??= m.pan; s.tilt ??= m.tilt;
+    }
+    m.level = 0;
+  }
   return out;
 }
 
-function partOf(values, l, p, ranges) {
+function partOf(values, l, p, means) {
   const raw = (c) => values[l.address + c.at] ?? 0, of = (does) => p.channels.find((c) => c.does === does), share = (does) => { const c = of(does); return c ? raw(c) / 255 : 0; };
   const fine = (does) => { const c = of(does); if (!c) return null; return c.fine !== undefined && c.fine !== c.at ? (raw(c) * 256 + (values[l.address + c.fine] ?? 0)) / 65535 : raw(c) / 255; };
   const s = { level: 0, colour: WHITE, strobe: 0, pan: fine('pan'), tilt: fine('tilt'), relays: p.channels.filter((c) => c.does === 'relay').map((c) => ({ name: c.name, on: raw(c) > 127 })), haze: share('hazer'), smoke: share('smoke'), laser: Math.max(0, ...p.channels.filter((c) => c.does === 'laser').map((c) => raw(c) / 255)), gobo: of('gobo') ? raw(of('gobo')) : 0 };
-  const mixes = ['red', 'green', 'blue', 'white', 'amber', 'uv'].filter((d) => of(d)), dimmer = of('brightness') ? share('brightness') : null, wheel = of('wheel');
-  if (mixes.length) {
-    const sum = mixed(['red', 'green', 'blue'].map((d) => share(d) * 255), share), top = Math.max(...sum);
+  const known = !!means[`${p.row}/known`], rangesOf = (c) => means[`${p.row}/${c.at}`], at = (c) => rangesOf(c)?.find((r) => r.from <= raw(c) && raw(c) <= r.to), mixes = LIT.filter((d) => of(d)), dimmer = of('brightness') ? share('brightness') : null, wheel = of('wheel');
+  const says = known ? p.channels.flatMap((c) => { const r = at(c); return r ? [{ c, r, v: raw(c) }] : []; }) : [], lamps = says.filter((x) => x.r.what === 'lamp');
+  if (mixes.length || p.channels.some((c) => known && rangesOf(c)?.some((r) => r.what === 'lamp'))) {
+    const sum = mixed(['red', 'green', 'blue'].map((d) => share(d) * 255), share);
+    // Several lamps of one colour, each with a channel of its own: together they look like the brightest of them.
+    for (const [colour, most] of lamps.reduce((all, { r, v }) => all.set(r.colours[0], Math.max(all.get(r.colours[0]) ?? 0, v / 255)), new Map())) rgb(colour).forEach((v, i) => { sum[i] += v * most; });
+    const top = Math.max(...sum);
     // The colour channels say how bright it is, together with the brightness channel where there is one.
     s.colour = top > 0 ? sum.map((v) => Math.round(v / top * 255)) : WHITE;
     s.level = clamp(top / 255) * (dimmer ?? 1);
   } else if (dimmer !== null) {
     s.level = dimmer; s.colour = wheel || s.pan !== null ? WHITE : WARM;
-    if (wheel) { const r = ranges[`${p.row}/${wheel.at}`]?.find((x) => x.argb != null && x.from <= raw(wheel) && raw(wheel) <= x.to); if (r) s.colour = [16, 8, 0].map((n) => (r.argb >>> n) & 255); }
   }
+  const paint = (r, v) => { if (r.what === 'colour') { s.colour = rgb(r.colours[0]); if (r.colours.length > 1) s.colours = r.colours.map(rgb); } else s.cycle = { way: r.way ?? 1, speed: fast(r, v) }; };
+  const turned = wheel && at(wheel), mixesAll = of('red') && of('green') && of('blue');
+  if (turned && (known || !mixes.length) && ['colour', 'colours'].includes(turned.what)) paint(turned, raw(wheel));
+  if (known) devicePart();
   const flash = of('strobe');
   if (flash) {
-    const v = raw(flash), known = ranges[`${p.row}/${flash.at}`];
-    if (known?.length) { const r = known.find((x) => x.from <= v && v <= x.to); if (r?.kind === CLOSED && s.level) s.level = 0; if (r?.kind === STROBE) s.strobe = Math.max(0.05, (v - r.from) / Math.max(1, r.to - r.from)); }
-    else s.strobe = v / 255;
+    const v = raw(flash), r = at(flash);
+    if (!rangesOf(flash)?.length) s.strobe = v / 255;
+    else if (r?.what === 'closed') s.level = 0;
+    else if (r?.what === 'level') s.level *= within(r, v);
+    else if (r) blink(r, v);
   }
   return s;
+
+  function blink(r, v) { if (['strobe', 'pulse', 'random'].includes(r.what)) { s.strobe = fast(r, v); s.flash = r.what; } }
+  function devicePart() {
+    // Without a brightness or colour channel the lamp is on, and only a wheel or shutter is in front of it.
+    if (!mixes.length && !lamps.length && dimmer === null && wheel && turned?.what !== 'closed') s.level = 1;
+    if (turned?.what === 'closed') s.level = 0;
+    for (const { c, r, v } of says) {
+      if (r.what === 'gobo') s.pattern = { name: r.name, shape: r.shape ?? 'any', shake: r.shake ? fast(r, v) : 0, scroll: 0 };
+      if (r.what === 'gobos') s.pattern = { name: r.name, shape: 'any', shake: 0, scroll: (r.way ?? 1) * fast(r, v) };
+      if (r.what === 'turn') s.turn = (r.way ?? 1) * fast(r, v);
+      if (['hazer', 'smoke'].includes(c.does) && ['none', 'closed', 'stop'].includes(r.what)) s[c.does === 'hazer' ? 'haze' : 'smoke'] = 0;
+      if (c.does === 'gobo' && r.what === 'closed') s.level = 0;
+      if (rangesOf(c).some((x) => x.what === 'preset')) { s.colour = WHITE; s.text = r.what === 'preset' && r.name === 'Preset' ? `Preset ${v}` : r.name; }
+      if (['strobe', 'wheel', 'gobo', 'laser'].includes(c.does)) continue;
+      blink(r, v);
+      // A colour of its own instead of red, green and blue, or a programme that goes through some.
+      if (['colour', 'colours'].includes(r.what)) { paint(r, v); s.macro = true; s.level = dimmer ?? 1; } else if (r.what === 'closed' && !mixesAll) s.level = 0;
+    }
+    if (s.pattern) s.text ??= s.pattern.name;
+    const beams = p.channels.filter((c) => c.does === 'laser');
+    if (!beams.length) return;
+    // Which channels turn it on. One for its strobe or for how it turns does nothing by itself.
+    const gates = beams.filter((c) => rangesOf(c)?.some((r) => ['closed', 'colour', 'colours', 'level', 'gobo'].includes(r.what))), rest = beams.filter((c) => !rangesOf(c)?.some((r) => ['strobe', 'turn', 'open', 'stop'].includes(r.what))), lit = (c) => { const r = at(c), v = raw(c); return !r ? (v ? 1 : 0) : ['closed', 'none'].includes(r.what) ? 0 : r.what === 'level' ? within(r, v) : 1; };
+    s.laser = gates.length ? Math.min(...gates.map(lit)) * (mixes.length ? s.level : dimmer ?? 1) : Math.max(0, ...rest.map((c) => raw(c) / 255)) * (dimmer ?? 1);
+    s.level = s.laser;
+    for (const c of beams) { const r = at(c); if (!r) continue; blink(r, raw(c)); if (['colour', 'colours'].includes(r.what)) paint(r, raw(c)); }
+  }
 }
 
 const BYTES = 0x01010101;
