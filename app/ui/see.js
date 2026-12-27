@@ -42,7 +42,7 @@ export function useSeen(doc, known, show, song) {
     return () => clearTimeout(id);
   }, [doc.id, doc.name, doc.lights, doc.devices, doc.positions, known.times, show, song?.guid, song?.first, song?.bpm, song?.ms]);
   /** The 512 values at a moment. */
-  const sent = useCallback((ms) => (seen ? dmxAt(seen.picture, seen.lights, seen.ranges, ms, values.current) : null), [seen]), at = useCallback((ms) => { const v = sent(ms); return v && meaning(v, seen.lights, known.means); }, [sent, seen, known]);
+  const sent = useCallback((ms) => (seen ? dmxAt(seen.picture, seen.lights, seen.ranges, ms, values.current) : null), [seen]), at = useCallback((ms) => { const v = sent(ms); return v && meaning(v, seen.lights, known.means, doc.wired); }, [sent, seen, known, doc.wired]);
   return { picture: seen?.picture ?? null, at, sent, wrong };
 }
 
