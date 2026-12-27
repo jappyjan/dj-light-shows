@@ -6,6 +6,7 @@ import { isLook, tracksOf } from '../core/timeline.js';
 import { api } from './api.js';
 import { readAudio } from './audio.js';
 import { Beats } from './beats.jsx';
+import { Channels } from './channels.jsx';
 import { Colours, css, Effects, Looks, makeEffect, Movement } from './looks.jsx';
 import { partsFrom } from './find.js';
 import { Choice, clamp, Icon, mouse, newId, NumberField, Slider, TextField, time, typing, useFrame, useKey, Wave } from './parts.jsx';
@@ -55,7 +56,7 @@ export function Song({ doc, known, change, commit, show, song: listed, attempt, 
   /** Every light, or part of a light, that gets a row. */
   const rows = useMemo(() => { const looks = tracks.filter(isLook), have = new Set(looks.map((t) => t.row)); return [...looks, ...tracks.filter((t) => t.kind === 'position' && !have.has(t.row)).map((t) => ({ ...t, id: String(t.row), name: t.of, kind: 'none', extra: false }))]; }, [tracks]);
   const everyone = useMemo(() => ({ ...ALL, lamps: [...new Set(rows.flatMap((t) => (t.risky ? [] : t.lamps ?? [])))], moves: rows.some((t) => t.moves && !t.risky) }), [rows]);
-  const { at, picture, wrong } = useSeen(doc, known, loading ? null : show, song), frame = useCallback(() => at(player.position()), [at, player]);
+  const { at, sent, picture, wrong } = useSeen(doc, known, loading ? null : show, song), frame = useCallback(() => at(player.position()), [at, player]), values = useCallback(() => sent(player.position()), [sent, player]);
   useFrame(player, (ms) => { if (clock.current) clock.current.textContent = `${time(ms)} / ${time(song.ms)}`; });
   useKey((e) => { if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen(); if (e.key === ' ' && !typing(e) && (mouse || !e.target.closest('button, summary, [role=slider]')) && !document.querySelector('dialog[open]')) { e.preventDefault(); player.toggle(); } });
 
@@ -66,9 +67,9 @@ export function Song({ doc, known, change, commit, show, song: listed, attempt, 
       <button className="play" aria-label={player.playing ? 'Pause' : 'Play'} disabled={waiting || loading} onClick={() => player.toggle()}><Icon n={player.playing ? 'pause' : 'play'} size={22} /></button><span className="clock" ref={clock} />
       <span className="grow" />{!song.mp3 && <button onClick={async () => { const s = await attempt(() => api.attach(song.guid)); if (s) setSong({ mp3: s.mp3 }); }}><Icon n="missing" size={16} />Find file…</button>}
       {stages.length > 1 && <select aria-label="Stage" value={stage.id} onChange={(e) => setStageId(e.target.value)}>{stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
-      <Choice label="View" value={view} onChange={setView} list={[['front', 'Front'], ['top', 'Top']]} small /><button className="icon" aria-label="Full screen" title="Full screen" onClick={(e) => { e.currentTarget.blur(); screen.current.requestFullscreen(); }}><Icon n="full" /></button>
+      <Choice label="View" value={view} onChange={setView} list={[['front', 'Front'], ['top', 'Top'], ['channels', 'Channels']]} small /><button className="icon" aria-label="Full screen" title="Full screen" onClick={(e) => { e.currentTarget.blur(); screen.current.requestFullscreen(); }}><Icon n="full" /></button>
     </div>
-    <div className="watch" ref={screen}><StageView {...{ stage, lights: doc.lights, means: known.means, view, frame, running: player.playing }} />{!doc.lights.length && <div className="card small"><p>No lights yet.</p><button className="main" onClick={() => go('stage')}>Add lights</button></div>}{wrong && <div className="card small" role="alert"><p>{wrong}</p></div>}<button className="leave" onClick={() => document.exitFullscreen()}>Exit full screen</button></div>
+    <div className="watch" ref={screen}>{view === 'channels' ? <Channels {...{ lights: doc.lights, known, values }} /> : <StageView {...{ stage, lights: doc.lights, means: known.means, view, frame, running: player.playing }} />}{!doc.lights.length && <div className="card small"><p>No lights yet.</p><button className="main" onClick={() => go('stage')}>Add lights</button></div>}{wrong && <div className="card small" role="alert"><p>{wrong}</p></div>}<button className="leave" onClick={() => document.exitFullscreen()}>Exit full screen</button></div>
     <Strip {...{ parts, part, setPartId, song, audio, player, beatOf, msOf, last, setDraft, draft, setParts }} />
     <div className="part-tools">{part && <>
       <Choice label="What to change" value={mode} onChange={setMode} list={[['look', 'Look'], ['beats', 'Beats'], ['details', 'Details']]} />

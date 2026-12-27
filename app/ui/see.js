@@ -3,20 +3,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { dmxAt, meaning } from '../core/dmx.js';
 import { api } from './api.js';
 
-const NOTHING = { devices: {}, means: {}, names: {}, makers: {} };
-/** Which devices the lights are and what their values mean, the same for every screen. See explain() in core/devices.js. */
+const NOTHING = { devices: {}, means: {}, names: {}, makers: {}, again: () => {} };
+/** Which devices the lights are and what their values mean, the same for every screen. See explain() in core/devices.js. `again()` is for after a device was changed. */
 export function useKnown(doc) {
-  const [known, setKnown] = useState(NOTHING), turn = useRef(0);
+  const [known, setKnown] = useState(NOTHING), turn = useRef(0), [times, setTimes] = useState(0), again = useCallback(() => setTimes((n) => n + 1), []);
   useEffect(() => {
     const mine = ++turn.current;
-    if (!doc?.lights.length) { setKnown(NOTHING); return; }
+    if (!doc?.lights.length) { setKnown({ ...NOTHING, again }); return; }
     // While a light is changed it can be wrong for a moment. What was known counts until it is right again.
-    api.known({ id: doc.id, name: doc.name, lights: doc.lights, devices: doc.devices }).then((k) => { if (mine === turn.current) setKnown(k); }, () => {});
-  }, [doc?.id, doc?.base, doc?.lights, doc?.devices]);
+    api.known({ id: doc.id, name: doc.name, lights: doc.lights, devices: doc.devices }).then((k) => { if (mine === turn.current) setKnown({ ...k, again, times }); }, () => {});
+  }, [doc?.id, doc?.base, doc?.lights, doc?.devices, times]);
   return known;
 }
 
-/** Gives { picture, at(ms), wrong }. `at` is a Map from row to what that part of a light does. Worked out again shortly after every change. */
+/** Gives { picture, at(ms), sent(ms), wrong }. `at` is a Map from row to what that part of a light does. Worked out again shortly after every change. */
 export function useSeen(doc, known, show, song) {
   const [seen, setSeen] = useState(null), [wrong, setWrong] = useState(null), values = useRef(new Uint8Array(512)), turn = useRef(0), busy = useRef(false), next = useRef(null), none = useRef(0);
   // While one is worked out, only the newest of the others waits.
@@ -40,9 +40,10 @@ export function useSeen(doc, known, show, song) {
       } catch (e) { if (mine === turn.current) setWrong(e.message); }
     }), seen ? 90 : 0);
     return () => clearTimeout(id);
-  }, [doc.id, doc.name, doc.lights, doc.devices, doc.positions, show, song?.guid, song?.first, song?.bpm, song?.ms]);
-  const at = useCallback((ms) => (seen ? meaning(dmxAt(seen.picture, seen.lights, seen.ranges, ms, values.current), seen.lights, known.means) : null), [seen, known]);
-  return { picture: seen?.picture ?? null, at, wrong };
+  }, [doc.id, doc.name, doc.lights, doc.devices, doc.positions, known.times, show, song?.guid, song?.first, song?.bpm, song?.ms]);
+  /** The 512 values at a moment. */
+  const sent = useCallback((ms) => (seen ? dmxAt(seen.picture, seen.lights, seen.ranges, ms, values.current) : null), [seen]), at = useCallback((ms) => { const v = sent(ms); return v && meaning(v, seen.lights, known.means); }, [sent, seen, known]);
+  return { picture: seen?.picture ?? null, at, sent, wrong };
 }
 
 const TRY = { guid: '00000000-0000-4000-8000-000000000000', title: 'Try', artist: '', bpm: 120, first: 1, ms: 32001 };
