@@ -14,6 +14,8 @@ import { pictureOf, rangesOf } from '../core/picture.js';
 import { exportTo, newProject, openBase, previewShow } from '../core/project.js';
 import { applyLights, describe, emptySetup, mainVenue } from '../core/setup.js';
 import { readSetup, writeSetup } from '../core/setup-format.js';
+import { copyPlaces, spread, widthOf } from '../core/stage.js';
+import { tracksOf } from '../core/timeline.js';
 import { demoLights, light, partyBar, setupWith } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-parts-'));
@@ -77,6 +79,9 @@ test('a light with several parts can be copied, renamed and removed', () => {
 test('a copy keeps what is known about its values', () => {
   const doc = add(start(), [[GIG, 'Bar']]), [l] = doc.lights, base = readSetup(writeSetup(applyLights(emptySetup(doc.id, 'x'), doc.lights, doc.id, doc.devices))), c = copyLight(l, doc.nextId, 'Bar 2', 100), lights = [l, c], f = applyLights(base, lights, doc.id, { [c.id]: { like: l.id } }), r = rangesOf(f, lights);
   assert.deepEqual(r[`${c.id}/42`], r[`${l.id}/42`]); assert.ok(r[`${c.id}/42`].length); assert.equal(explain(f, lights).devices[c.id].id, GIG[0]);
+  // A copy of that copy, before anything is saved.
+  const c2 = copyLight(l, nextRow([c], 50), 'Bar 3', 200), all = [...lights, c2], devices = { [c.id]: { like: l.id }, [c2.id]: { like: c.id } }, g = applyLights(base, all, doc.id, devices); assert.equal(explain(g, all).devices[c2.id].id, GIG[0]);
+  const before = { ...doc, lights: all, devices }, less = follow({ ...before, lights: [l, c2] }, before, doc).doc; assert.deepEqual(less.devices, { [c2.id]: { like: l.id } }, 'the one between them is gone');
 });
 test('a new light with a shutter is lit, and nothing dangerous runs by itself', () => {
   const doc = add(start(), ALL), song = { guid: '10000000-0000-4000-8000-000000000001', title: 'x', artist: 'y', bpm: 120, first: 1, ms: 60000 }, show = { id: 's', name: 's', song: song.guid, blocks: [{ id: 'a', track: 'all', from: 0, to: 64, move: 'on', colours: ['blue'] }] };
@@ -98,4 +103,18 @@ test('a chosen device is kept beside the project, which stays as it is byte for 
   j.doc.devices = { 20: { id: 5, mode: [] }, x: { id: 'a', mode: 'b' }, 4: null }; fs.writeFileSync(own, JSON.stringify(j)); assert.deepEqual(openPlace(dir, out).doc.devices, { 20: {} });
   // It goes with its light, and undo brings it back.
   const less = follow({ ...doc, lights: doc.lights.filter((l) => l.id !== 20) }, doc, null).doc; assert.deepEqual(less.devices, { 4: { id: null } }); assert.deepEqual(follow(doc, less, null).doc.devices, doc.devices); assert.ok(canUndo(doc, o.doc));
+});
+test('a wide light gets more room, equal ones hang as evenly as always, and copies are not on top of a light', () => {
+  const small = [1, 2, 3, 4].map((n) => light(n + 40, `Par ${n}`, n * 6, ['red', 'green', 'blue'])), room = { items: [{ id: 't', kind: 'truss', x: 0, y: 3, z: 0, w: 8, h: 0.3, d: 0.3, turn: 0, lean: 0 }], places: {} }, bar = (row, name) => lightFrom(deviceOf(GIG[0]).modes[0], row, name, 60);
+  const even = spread(room, small, 't'); assert.deepEqual(small.map((l) => even[l.id].x), [-3, -1, 1, 3]);
+  const wide = bar(3, 'Bar'), all = [wide, ...small], at = spread(room, all, 't'); let end = -4;
+  for (const l of all) { assert.ok(at[l.id].x - widthOf(l) / 2 >= end - 0.05, l.name); end = at[l.id].x + widthOf(l) / 2; }
+  assert.ok(end <= 4.05);
+  const copy = bar(20, 'Bar 2'), hung = { ...room, places: { [wide.id]: { ...at[wide.id], x: -2.48, on: { item: 't', s: 0.19 } } } }; assert.ok(copyPlaces(hung, [[wide, copy]], [wide, copy])[copy.id].x + 2.48 >= widthOf(wide) - 0.05);
+  const full = { ...room, places: at }, below = copyPlaces(full, [[wide, copy]], [...all, copy])[copy.id]; assert.deepEqual([below.on, below.y], [null, 2.1], 'the truss is full');
+  const row = { ...room, places: { ...even, 99: { ...even[41], x: even[41].x + 0.5 } } }; assert.equal(copyPlaces(row, [[small[0], { id: 98 }]], small)[98].x, even[41].x + 1, 'not where the first copy is');
+});
+test('two parts with one name say in the rows whose they are', () => {
+  const [left, right] = [['Left', 3], ['Right', 20]].map(([name, row]) => lightFrom(deviceOf(GIG[0]).modes[0], row, name, 0)), rows = tracksOf([left, right]).filter((t) => t.part === 'Derby 1');
+  assert.deepEqual(rows.map((t) => [t.name, t.whose]), [['Derby 1 - Left', 'Left'], ['Derby 1 - Right', 'Right']]); assert.ok(!tracksOf([left]).some((t) => t.part));
 });

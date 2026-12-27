@@ -83,7 +83,7 @@ export function applyLights(f, want, projectId, devices = {}) {
 
   const gone = [...before.keys()].filter((id) => !want.some((l) => l.id === id));
   for (const id of gone) removeLight(v, before.get(id));
-  for (const l of changed) if (before.has(l.id)) changeLight(f, v, before.get(l.id), l, projectId); else addLight(v, l, projectId, devices?.[l.id], first, rows);
+  for (const l of changed) if (before.has(l.id)) changeLight(f, v, before.get(l.id), l, projectId); else addLight(v, l, projectId, { ...devices?.[l.id], like: origin(first, devices, l.id) }, first, rows);
   // What SoundSwitch works out again whenever it saves: the place of every value in its own list.
   if (gone.length || changed.length) v.values.forEach((x, i) => { x.to = i; });
   const twice = (list) => new Set(list).size !== list.length;
@@ -188,6 +188,10 @@ function addLight(v, l, projectId, is = {}, first = null, rows = new Set()) {
     v.tracks.push({ row, name: l.name, label: l.name, tracks, colour });
   }
   v.nextRow = Math.max(v.nextRow, ...rowsIn(v).map((row) => row + 1));
+}
+/** Which light of `f` a new one is a copy of. A copy of a copy that is not saved yet goes back to the first. */
+function origin(f, devices, id) {
+  for (let like = devices?.[id]?.like, seen = new Set(); like !== undefined && !seen.has(like); like = devices[like]?.like) { if (sourceOf(f, like)) return like; seen.add(like); }
 }
 /** A light as it is in the setup, with its description. */
 function sourceOf(f, id) {

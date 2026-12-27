@@ -127,8 +127,34 @@ export function freePlaces(stage, lights, all = lights) {
 }
 /** Evenly on one truss, T-bar or upright, or along the floor (`item` null). */
 export function spread(stage, lights, item) {
-  const on = item && stage.items.find((i) => i.id === item), n = lights.length;
-  return Object.fromEntries(lights.map((l, k) => { const s = tidy((k + 0.5) / n); return [l.id, on ? placed(stage, l.id, { item, s }, { hang: on.kind !== 'stand' }) : { x: tidy(-4 + 8 * s), y: 0, z: 2, turn: 0, hang: false, on: null }]; }));
+  // The same room between all of them, so a wide light gets more. When they do not fit, each gets its share.
+  const on = item && stage.items.find((i) => i.id === item), wide = lights.map(widthOf), sum = wide.reduce((a, b) => a + b, 0), long = on ? (on.kind === 'tower' ? on.h : on.w) : 8, free = long - sum, room = wide.map((w) => (free > 0 ? (w + free / lights.length) / long : w / sum));
+  let from = 0;
+  return Object.fromEntries(lights.map((l, k) => { const s = tidy(from + room[k] / 2); from += room[k]; return [l.id, on ? placed(stage, l.id, { item, s }, { hang: on.kind !== 'stand' }) : { x: tidy(-4 + 8 * s), y: 0, z: 2, turn: 0, hang: false, on: null }]; }));
+}
+
+/**
+ * Where copies of lights go: `pairs` are [light, its copy], `all` every light with the copies. Beside the first ones, and not on top of a light.
+ * A wide light that hangs on a truss gets a free place there. Gives the places of the copies.
+ */
+export function copyPlaces(stage, pairs, all) {
+  const widest = Math.max(0.34, ...pairs.map(([l]) => widthOf(l))), was = ([l]) => stage.places[l.id], carried = (p) => p.on && ['truss', 'tbar'].includes(stage.items.find((i) => i.id === p.on.item)?.kind);
+  if (widest > 0.5 && pairs.every((p) => carried(was(p)))) {
+    const free = freePlaces(stage, pairs.map(([, c]) => c), all), wide = new Map(all.map((l) => [String(l.id), widthOf(l)])), put = { ...stage.places };
+    const hits = (id, p) => Object.entries(put).some(([o, x]) => o !== String(id) && Math.abs(x.y - p.y) < 0.4 && Math.abs(x.z - p.z) < 0.3 && Math.hypot(x.x - p.x, x.y - p.y) < ((wide.get(o) ?? 0.34) + wide.get(String(id))) / 2 - 0.05);
+    for (const pair of pairs) {
+      const id = pair[1].id, { on, x, y, z } = free[id];
+      let at = { ...was(pair), ...(on ? { on, x, y, z } : {}) };
+      // Nothing is free up there: below the first one it can be seen, and moved from there.
+      if (hits(id, at)) for (at = { ...was(pair), on: null, y: was(pair).y - 0.9 }; at.y > 0 && hits(id, at);) at = { ...at, y: at.y - 0.9 };
+      put[id] = { ...at, y: Math.max(0, tidy(at.y)) };
+    }
+    return Object.fromEntries(pairs.map((p) => [p[1].id, put[p[1].id]]));
+  }
+  const there = Object.values(stage.places), step = Math.max(0.5, widest + 0.1);
+  let by = step;
+  while (by < 20 && pairs.some((p) => there.some((o) => Math.hypot(o.x - was(p).x - by, o.y - was(p).y, o.z - was(p).z) < 0.2))) by += step;
+  return Object.fromEntries(pairs.map((p) => [p[1].id, { ...was(p), x: tidy(was(p).x + by) }]));
 }
 
 /** A simple room for a project that has no stage yet, with all its lights in it. */
