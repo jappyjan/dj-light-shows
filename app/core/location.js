@@ -2,12 +2,14 @@
 // together what the app knows about one, and saves into it.
 //
 // What SoundSwitch has no place for (stages, parts, looks, beat effects, which device a light is) is in a folder beside the project, `<name>.djlights/`:
-//   project.json              { format, id, name, files: { file in the .ssproj: its hash when we saved }, doc }
+//   project.json              { format, id, name, files: { file in the .ssproj: its hash when we saved }, made, doc }
+//                             `made`: the devices a person made themselves that lights in it are (see mine.js)
 //   originals/<hash>.ssfile   shows as SoundSwitch made them, because an edited show refers to its original
 // It belongs to the project with the same ID, so a new name does not lose it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsIn } from '../../poc/src/project.js';
+import { madeFor } from './devices.js';
 import { safeName } from './mp3.js';
 import { buildFiles, inside, openBase, openedProject, projectId, SETUP, slashes, SONGS, withPositions } from './project.js';
 import { hashOf, SaveError } from './saving.js';
@@ -85,7 +87,7 @@ function checked(doc, location) {
 const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !fresh.some((x) => x.id === p.id))];
 
 /**
- * Opens one project: { doc, base, location, seen, key, notes }. `old` is what an earlier version of the app kept for it.
+ * Opens one project: { doc, base, location, seen, key, notes, folder, made }. `old` is what an earlier version of the app kept for it.
  * Lights that were changed elsewhere count as they are in the project. A show that was changed elsewhere is opened as it is in the file, and
  * our version stays as a show without a song. `folder` is where the app's own files are, which can still have an old name.
  */
@@ -106,7 +108,7 @@ export function openPlace(dir, location, { before = null, old = null } = {}) {
     return { ...s, song: null, was: s.song, name: `${s.name} (your version)` };
   });
   if (away) notes.push(`${away === 1 ? 'A show was' : `${away} shows were`} changed outside this app. Your ${away === 1 ? 'version is' : 'versions are'} under “Shows without a song”`);
-  return { doc, base, location, seen, key, notes, folder };
+  return { doc, base, location, seen, key, notes, folder, made: own.made };
 }
 
 /** Always in the same order, so that the same content gives the same file. */
@@ -114,8 +116,8 @@ const ordered = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (
 /** The app's own files of a project, as { path: data }. Songs are named by their place in the location. */
 function ownFiles(doc, base, id, folder, hashes, mp3s, location, originalFile) {
   const { base: _, name: __, removed: ___, version: ____, back: _____, ...rest } = doc, dir = ownFolder(folder, id), files = {};
-  const songs = doc.songs.map(({ mp3, entry, ...s }) => { const file = mp3s[s.guid] ?? (mp3 && location && inside(location, mp3)); return { ...s, ...(file ? { file: slashes(file) } : {}) }; });
-  files[path.join(dir, 'project.json')] = Buffer.from(`${JSON.stringify({ format: FORMAT, id, name: doc.name, files: ordered(hashes), doc: ordered({ ...rest, songs }) }, null, 1)}\n`);
+  const made = madeFor(doc.devices), songs = doc.songs.map(({ mp3, entry, ...s }) => { const file = mp3s[s.guid] ?? (mp3 && location && inside(location, mp3)); return { ...s, ...(file ? { file: slashes(file) } : {}) }; });
+  files[path.join(dir, 'project.json')] = Buffer.from(`${JSON.stringify({ format: FORMAT, id, name: doc.name, files: ordered(hashes), ...(made.length ? { made } : {}), doc: ordered({ ...rest, songs }) }, null, 1)}\n`);
   for (const s of doc.shows) if (s.from) files[path.join(dir, 'originals', `${s.from.hash}.ssfile`)] = originalFile(s.from);
   return files;
 }

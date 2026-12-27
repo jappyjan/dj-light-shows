@@ -2,7 +2,8 @@
 // `describe` makes that from a light setup, `applyLights` puts a changed list back. A new project starts from `emptySetup`, an opened
 // one from its own file. Both go through the same functions, and whatever is not touched here stays as it was.
 import { createHash } from 'node:crypto';
-import { deviceOf, KIND } from './devices.js';
+import { KIND } from './device.js';
+import { deviceOf, modeOf } from './devices.js';
 import { DOES, problems } from './lights.js';
 import { VALUES } from './timeline.js';
 
@@ -138,7 +139,7 @@ const kindOfAll = (cells) => { const all = cells.flatMap((c) => c.attributes), h
 
 /** What a device of the library is in SoundSwitch's terms. Only ranges that were seen in real projects are written: open, closed, strobe and wheel colours. */
 function profileFrom({ id: device, mode: called }, l, projectId, id) {
-  const d = deviceOf(device), mode = d?.modes.find((m) => m.name === called);
+  const d = deviceOf(device), mode = modeOf(device, called, l);
   if (!mode || mode.parts.length !== l.parts.length || mode.size !== l.size) return null;
   const wheels = [], range = (r, name, kind, argb = null) => ({ from: r.from, to: r.to, name, argb, kind }), cells = mode.parts.map((p, i) => ({
     name: p.name, flag: 0, attributes: attributes(p.channels).map((a, k) => {
@@ -155,7 +156,9 @@ function profileFrom({ id: device, mode: called }, l, projectId, id) {
       return { ...a, note: 'StrobeValues', ranges: [...open.map(([from, to]) => range({ from, to }, 'SetShutterOpen', KIND.open)), ...of('closed').map((r) => range(r, 'SetShutterClosed', KIND.closed)), ...of('strobe').map((r) => range(r, 'SetShutterStrobe', KIND.strobe))].sort((x, y) => x.from - y.from) };
     }),
   }));
-  return { name: d.name, maker: d.maker, number: 0, guid: guidFrom(projectId, 'device', device, called), wheels, id, modes: [{ cells, extra: null, channels: mode.size, name: mode.name }] };
+  // One that a person made can be another one the next time.
+  const made = d.source === 'mine' ? [JSON.stringify([d.name, d.maker, cells, wheels])] : [];
+  return { name: d.name, maker: d.maker || 'Own light', number: 0, guid: guidFrom(projectId, 'device', device, called, ...made), wheels, id, modes: [{ cells, extra: null, channels: mode.size, name: mode.name }] };
 }
 
 /** `is` can say what it comes from: `from` is a device of the library, `like` a light of `first` that it is a copy of. `rows` are all that are taken. */

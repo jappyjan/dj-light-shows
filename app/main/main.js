@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
-import { explain, searchDevices, shownDevice } from '../core/devices.js';
+import { deviceOf, explain, searchDevices, shownDevice } from '../core/devices.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
+import { Mine } from '../core/mine.js';
 import { forStick, readTags } from '../core/mp3.js';
 import { pictureOf, rangesOf } from '../core/picture.js';
 import { copyFolder, exportTo, inside, newProject, openShow, originalOf, previewShow, slashes, withPositions } from '../core/project.js';
@@ -34,6 +35,9 @@ const CUT = {
   left: 'The last save was cut off, and the project was changed since. It stays as it is. Restore a backup has it from before',
   locked: 'The last save was cut off. Unlock this location and open the project again', elsewhere: 'A save from another Mac was cut off here. Open the project on that Mac to put it right',
 };
+/** The devices the person made, in the app's own folder. */
+let ownDevices = null;
+const shelf = () => (ownDevices ??= new Mine(path.join(own(), 'my-devices.json')));
 const tell = (what, value) => { if (window && !window.isDestroyed()) window.webContents.send(what, value); };
 const pick = async (options) => { const r = await dialog.showOpenDialog(window, options); return r.canceled ? null : r.filePaths; };
 const pickFolder = async (options) => (await pick({ properties: ['openDirectory', 'createDirectory'], ...options }))?.[0] ?? null;
@@ -84,6 +88,7 @@ function use(dir, location, old = null, mended = null) {
   const o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old });
   letGo();
   adopt(o, cut);
+  shelf().take(o.made);
   const work = readJson(workFile(o.key));
   // Bringing an old version's work along counts as not saved: it is only in the app so far.
   const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null, dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
@@ -207,7 +212,8 @@ function saveTo(doc, location, name) {
   }
 }
 
-const receiver = new Receiver({ tell: (s) => tell('live', s), data: (v) => tell('dmx', v) });
+/** Players always use the same port. Only the tests take another one. */
+const receiver = new Receiver({ ...(process.env.DJ_ARTNET_PORT ? { port: Number(process.env.DJ_ARTNET_PORT) } : {}), tell: (s) => tell('live', s), data: (v) => tell('dmx', v) });
 const setupOf = (doc) => applyLights(now.base?.setup ?? emptySetup(doc.id, doc.name), doc.lights, doc.id, doc.devices);
 
 const actions = {
@@ -282,6 +288,10 @@ const actions = {
   /** Devices from the library. With `light` only those that it can be, and without a text those of its maker. */
   devices: (text, light = null, maker = null) => searchDevices(String(text), 40, { light, maker }),
   device: (id, light = null) => shownDevice(id, light),
+  /** Everything about a device, to change it or to begin one of your own with it. */
+  wholeDevice: (id) => deviceOf(id),
+  keepDevice: (device, light = null) => shownDevice(shelf().keep(device).id, light),
+  dropDevice: (id) => shelf().drop(id),
   networkSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'),
   live: (on) => (on ? receiver.start() : receiver.stop()),
 };
@@ -299,7 +309,7 @@ const menu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
 ]));
 
 app.whenReady().then(() => {
-  menu();
+  menu(); shelf();
   window = new BrowserWindow({ width: 1320, height: 860, minWidth: 1000, minHeight: 640, titleBarStyle: 'hiddenInset', backgroundColor: nativeTheme.shouldUseDarkColors ? '#17161a' : '#ffffff', webPreferences: { preload: path.join(__dirname, 'preload.cjs') } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (e) => e.preventDefault());

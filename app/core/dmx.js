@@ -29,7 +29,7 @@ const within = (r, v) => { const x = (v - r.from) / Math.max(1, r.to - r.from); 
  *   flash    how `strobe` goes: "strobe", "pulse" or "random"
  *   colours  several at once, for a laser or a split colour
  *   cycle    { way, speed } when it goes through colours by itself
- *   pattern  { name, shape, shake, scroll }: what is in the beam
+ *   pattern  { name, shape, image, shake, scroll }: what is in the beam. `image` is a picture that somebody chose
  *   turn     how fast it turns, from -1 to 1. Below 0 is counterclockwise
  *   text     what cannot be drawn, such as "Preset 3"
  * `means` is from explain() in devices.js. How it moves is in motion.js.
@@ -44,7 +44,9 @@ export function meaning(values, lights, means = {}) {
     for (const p of l.parts) if (p !== lead) {
       const s = out.get(p.row);
       if (m.macro) Object.assign(s, { colour: m.colour, colours: m.colours, cycle: m.cycle, level: 1 });
-      s.level *= m.level;
+      const by = lead.channels.some((c) => c.does === 'brightness') ? m.level : m.closed ? 0 : 1;
+      s.level *= by; s.laser *= by;
+      if (!s.pattern && m.pattern) { s.pattern = m.pattern; s.text ??= m.pattern.name; }
       if (!s.strobe) { s.strobe = m.strobe; s.flash = m.flash; }
       s.pan ??= m.pan; s.tilt ??= m.tilt;
     }
@@ -78,7 +80,7 @@ function partOf(values, l, p, means) {
   if (flash) {
     const v = raw(flash), r = at(flash);
     if (!rangesOf(flash)?.length) s.strobe = v / 255;
-    else if (r?.what === 'closed') s.level = 0;
+    else if (r?.what === 'closed') { s.level = 0; s.closed = true; }
     else if (r?.what === 'level') s.level *= within(r, v);
     else if (r) blink(r, v);
   }
@@ -90,7 +92,7 @@ function partOf(values, l, p, means) {
     if (!mixes.length && !lamps.length && dimmer === null && wheel && turned?.what !== 'closed') s.level = 1;
     if (turned?.what === 'closed') s.level = 0;
     for (const { c, r, v } of says) {
-      if (r.what === 'gobo') s.pattern = { name: r.name, shape: r.shape ?? 'any', shake: r.shake ? fast(r, v) : 0, scroll: 0 };
+      if (r.what === 'gobo') s.pattern = { name: r.name, shape: r.shape ?? 'any', ...(r.image ? { image: r.image } : {}), shake: r.shake ? fast(r, v) : 0, scroll: 0 };
       if (r.what === 'gobos') s.pattern = { name: r.name, shape: 'any', shake: 0, scroll: (r.way ?? 1) * fast(r, v) };
       if (r.what === 'turn') s.turn = (r.way ?? 1) * fast(r, v);
       if (['hazer', 'smoke'].includes(c.does) && ['none', 'closed', 'stop'].includes(r.what)) s[c.does === 'hazer' ? 'haze' : 'smoke'] = 0;
