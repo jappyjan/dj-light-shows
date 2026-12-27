@@ -44,6 +44,14 @@ npm start
 
    ![Your own device](../docs/pictures/own-device.png)
 
+   **A relay box is not on the stage itself.** Click on it in the list and say what is on each channel: a lamp, spot, light bar, blacklight, strobe,
+   laser, mirror ball, fan, smoke machine or something else. Give it a name, a colour, a size and how many there are, and put it where
+   it hangs. A channel with nothing on it stays out of the picture. If the box can dim, choose "Dimmable" for a lamp. "Reversed" is for a thing
+   that is on when the value is low: it changes the picture and the words, not what is saved. All of this is only in the app: the SoundSwitch
+   project does not change.
+
+   ![What is connected to a relay box](../docs/pictures/relay-box.png)
+
    ![Several lights at once](../docs/pictures/copies.png)
    ![Front and top view](../docs/pictures/stage.png)
 
@@ -53,10 +61,15 @@ npm start
 
    Under "Beats", draw effects for all lights or for one light, on whole, half or quarter beats, and repeat them. The picture on top is made
    from what will really be saved. Shows from SoundSwitch open in the same grid. Tempo, first beat and the music file are under
-   "Details", relays and hazers have rows of their own, and positions are on the stage. For a light the app knows, choose patterns,
+   "Details", relays and hazers have rows of their own, with the name of what is connected, and positions are on the stage. For a light the app knows, choose patterns,
    colours and speeds by name instead of a number. The exact number from 0 to 255 is still there.
 
    ![Patterns by name](../docs/pictures/by-name.png)
+
+   A block for something on a relay box is on for as long as the block. For a dimmable lamp it also has a brightness. It jumps to
+   that value: SoundSwitch's files have no fade for these channels, so put blocks with other values after each other.
+
+   ![A dimmable lamp on a relay box](../docs/pictures/dimmed.png)
 
    ![Effects on beats](../docs/pictures/show.png)
 
@@ -108,6 +121,7 @@ For a first test unplug them anyway.
 | Shows from SoundSwitch that were changed in the app | not yet |
 | Colours, pulse, swell, fades, strobe and brightness | not yet |
 | Relays, hazers and other channels | not yet |
+| A relay channel with a value between off and on, for a dimmable lamp | not yet |
 | Positions and movements | not yet |
 | A light from the library with a shutter that has to be open | not yet |
 | A new or copied light with several parts | not yet |
@@ -122,6 +136,7 @@ For a first test unplug them anyway.
 - More than one SoundSwitch venue: the app uses the one with lights in it.
 - New lights with more than four relay, hazer, laser, pattern or other channels in one part, or with the same function twice in one part. The
   app says so where you choose the mode. In an opened project they can still be recognised.
+- Fades on a relay channel. SoundSwitch's files only have steps for them.
 - Channels whose meaning depends on another channel. The picture then shows only one of the meanings.
 - What a preset of a WLED controller really looks like. The picture shows its number.
 - Fixture files from other programs (QLC+, Open Fixture Library, GDTF).
@@ -139,6 +154,7 @@ Electron, because the code of the proof of concept in [`poc/`](../poc/) runs in 
 | `core/device.js`, `devices.js` | What a device is and what its values mean. The library: search and recognise |
 | `core/making.js`, `mine.js` | Devices that the person makes, and where they are kept |
 | `core/stage.js`, `picture.js`, `dmx.js`, `artnet.js`, `channels.js` | The stage, and what light data means on it |
+| `core/wired.js` | What is connected to the channels of a relay box, and what a value means for it |
 | `main/` | Opens and saves files, listens to the player |
 | `ui/` | The window. It never touches files itself |
 | `library/` | The devices that come with the app, ours in `own.js`, and the licences of the others |
