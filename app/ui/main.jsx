@@ -5,8 +5,9 @@ import { createRoot } from 'react-dom/client';
 import { canUndo, follow } from '../core/changes.js';
 import { problems } from '../core/lights.js';
 import { fitParts, isEmpty, starts } from '../core/looks.js';
-import { defaultStage } from '../core/stage.js';
+import { defaultStage, fitStages, onStage } from '../core/stage.js';
 import { tracksOf } from '../core/timeline.js';
+import { namedTracks } from '../core/wired.js';
 import { api, on } from './api.js';
 import { forgetAudio, Player, readAudio } from './audio.js';
 import { partsFrom } from './find.js';
@@ -70,7 +71,7 @@ function App() {
 
   // A project has a copy of the devices that somebody made for it. When one of them is another one now, there is something to save.
   const touched = useCallback((id) => { const s = box.current; if (s && Object.values(s.doc.devices ?? {}).some((x) => x.id === id || x.from?.id === id)) put({ ...s, clean: null, kept: null }); }, [put]);
-  const known = useKnown(doc, touched), tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
+  const known = useKnown(doc, touched), tracks = useMemo(() => (doc ? namedTracks(tracksOf(doc.lights), doc.wired, known.means) : []), [doc?.lights, doc?.wired, known.means]);
   /** Hazers, lasers and so on that will run, as one short line. */
   const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks, box.current.about.cues)))];
 
@@ -228,7 +229,7 @@ function App() {
   });
 
   // Until something is moved, a project without a stage has a simple room.
-  const room = useMemo(() => (doc && !doc.stages.length ? defaultStage(doc.lights) : null), [doc?.lights, !doc?.stages.length]), stages = doc?.stages.length ? doc.stages : [room], stage = stages.find((s) => s?.id === stageId) ?? stages[0];
+  const placed = useMemo(() => (doc ? onStage(doc.lights, doc.wired) : []), [doc?.lights, doc?.wired]), stages = useMemo(() => (!doc ? [] : doc.stages.length ? fitStages(doc.stages, placed) : [defaultStage(placed)]), [doc?.stages, placed]), stage = stages.find((s) => s?.id === stageId) ?? stages[0];
   const extras = <>
     {question && <Question {...question} />}
     {busy && !question && <Sheet title={busy} close={() => {}}><div className="working" /></Sheet>}
@@ -237,7 +238,7 @@ function App() {
   if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent }} />}{extras}</>;
 
   const wrong = problems(doc.lights).length > 0, show = open && (doc.shows.find((s) => s.song === open) ?? drafts[open]?.show), song = show && (doc.songs.find((s) => s.guid === open) ?? drafts[open]?.song);
-  const common = { doc, known, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
+  const common = { doc, placed, known, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
   return <div className="shell">
     <header>
       <div className="place"><button className="icon" aria-label="All projects" title="All projects" onClick={home}><Icon n="back" /></button><span><b>{doc.name}</b><small title={state.about.location ?? undefined}>{state.about.location?.split('/').pop() ?? 'Not saved yet'}</small></span></div>

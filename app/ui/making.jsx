@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { valueFor, whyNot } from '../core/device.js';
 import { meaning } from '../core/dmx.js';
+import { onStage } from '../core/stage.js';
 import { addPart, asLight, copyMode, copyOf, copyPart, copyRun, deviceFromLight, LOOKS_LIKE, movePart, newDevice, newMode, nextRange, patch, removePart, resize, rowsOf, setDoes, setFine, setWhat, toPart, tryValues, wrongRanges } from '../core/making.js';
 import { api } from './api.js';
 import { DeviceSearch } from './devices.jsx';
@@ -79,7 +80,7 @@ function faultOf(d) {
 /** The device with the values that are tried, drawn as it is on the stage. */
 function Preview({ mode, at = null, value = 0, children }) {
   const it = useMemo(() => asLight(mode), [mode]), values = useMemo(() => tryValues({ ...mode, parts: mode.parts.filter((p) => p.channels.length) }, at, value), [mode, at, value]), stage = useMemo(() => ({ items: [], places: it ? { [it.light.id]: { x: 0, y: 3, z: 0, turn: 0, hang: true, on: null } } : {} }), [it]);
-  return <aside className="making-side"><div className="making-stage">{it ? <StageView stage={stage} lights={[it.light]} means={it.means} frame={() => meaning(values, [it.light], it.means)} running zoom={it.light.parts.length > 1 ? 1.5 : 1.3} label="Preview" /> : <p className="soft">Here you see the device.</p>}</div>{children}</aside>;
+  return <aside className="making-side"><div className="making-stage">{it && !onStage([it.light]).length ? <p className="soft">Relays are not in the picture. After you add the device, say what is connected to each of them.</p> : it ? <StageView stage={stage} lights={[it.light]} means={it.means} frame={() => meaning(values, [it.light], it.means)} running zoom={it.light.parts.length > 1 ? 1.5 : 1.3} label="Preview" /> : <p className="soft">Here you see the device.</p>}</div>{children}</aside>;
 }
 
 function Modes({ device, put, modeAt, setModeAt, mode, setMode, setSize }) {
