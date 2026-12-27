@@ -1,16 +1,19 @@
 // What has to change along with a change in the project, whichever screen it was made on. Undo and redo go through here too.
 import { isEmpty } from './looks.js';
-import { fitStages } from './stage.js';
+import { fitStages, onStage } from './stage.js';
 import { commonTracks, tracksOf } from './timeline.js';
+import { fitWired } from './wired.js';
 
 /**
  * The project after a change, as { doc, lost }. Blocks and own settings whose light or channel is gone go with it (`lost` says how many), and
- * every light has a place on every stage. `saved` is what is in the location. A show that is there but not in the project any more goes into
+ * every light, and everything that is connected to a relay, has a place on every stage. `saved` is what is in the location. A show that is there but not in the project any more goes into
  * `removed`, or into `back` when SoundSwitch made it: then its first version is written again.
  */
 export function follow(doc, before, saved) {
   let next = doc, lost = 0;
-  if (doc.lights !== before.lights) {
+  if (doc.lights !== before.lights || doc.wired !== before.wired) {
+    const wired = fitWired(doc.wired, doc.lights);
+    if (wired !== doc.wired) next = { ...next, wired };
     const there = Object.fromEntries(Object.entries(doc.devices ?? {}).filter(([id]) => doc.lights.some((l) => String(l.id) === id)));
     if (Object.keys(there).length !== Object.keys(doc.devices ?? {}).length) {
       // A copy of a copy that is gone, and was never saved, is one of what that was a copy of.
@@ -23,7 +26,7 @@ export function follow(doc, before, saved) {
       lost += s.blocks.length - blocks.length;
       return blocks.length === s.blocks.length && (!parts || parts.every((p, i) => p === s.parts[i])) ? s : { ...s, blocks, ...(parts ? { parts } : {}) };
     });
-    const same = shows.every((s, i) => s === doc.shows[i]), stages = doc.stages.length ? fitStages(doc.stages, doc.lights) : doc.stages;
+    const same = shows.every((s, i) => s === doc.shows[i]), stages = doc.stages.length ? fitStages(doc.stages, onStage(doc.lights, wired)) : doc.stages;
     // When nothing goes along it stays the same object: that is how the window knows that a change was undone completely.
     if (!same || stages !== doc.stages) next = { ...next, stages, shows: same ? doc.shows : shows };
   }

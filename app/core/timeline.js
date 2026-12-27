@@ -61,7 +61,7 @@ export function checkBlocks(blocks, tracks) {
     if (!(b.from >= 0 && b.to > b.from)) throw new Error(`${t.name}: a block needs a start and an end`);
     if (isLook(t) && !MOVES.includes(b.move)) throw new Error(`${t.name}: unknown move "${b.move}"`);
     if (t.kind === 'shape' && !SHAPES[b.shape]) throw new Error(`${t.name}: unknown movement`);
-    if (t.kind === 'value' && !(b.value === undefined || (Number.isInteger(b.value) && b.value >= 0 && b.value <= 255))) throw new Error(`${t.name}: the value must be from 0 to 255`);
+    if (['value', 'relay'].includes(t.kind) && !(b.value === undefined || (Number.isInteger(b.value) && b.value >= 0 && b.value <= 255))) throw new Error(`${t.name}: the value must be from 0 to 255`);
   }
   for (const [id, t] of byTrack) {
     const mine = blocks.filter((b) => b.track === id).sort((a, b) => a.from - b.from);

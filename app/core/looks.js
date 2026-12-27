@@ -152,7 +152,7 @@ export const isEmpty = (show) => !show.from && !show.blocks.length && !(show.par
  * SoundSwitch recorded only counts where it was moved to another time or changed.
  */
 export function starts(show, tracks, cues = []) {
-  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t.of ?? t.name])), sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
+  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t.called ?? t.of ?? t.name])), sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
   const ids = [
     ...show.blocks.flatMap((b) => (b.cue ? (b.was && b.was.from === b.from && String(b.was.cue) === String(b.cue) ? [] : b.cue).flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
     ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([, b]) => b.move !== 'off').map(([k]) => k)),

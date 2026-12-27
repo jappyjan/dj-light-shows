@@ -294,9 +294,11 @@ export function typeOf(setup, row, channel) {
   }
   throw new Error('A channel of the show was not found in the light setup');
 }
+/** A relay that dims gets values between off and on. */
+const relaySays = (value) => (!value ? 'off' : value === 0xffffffff ? 'on' : `${Math.round(value / 0x01010101 / 2.55)}%`);
 /** Writes the moments of valueStates() as cues. Gives the setup with those cues in it and { t, id } for the show. */
 export function valueCues(setup, moments, projectId) {
-  const cues = moments.map((m) => ({ t: m.t, key: m.key, name: m.values.map(({ track, value }) => `${track.name} ${track.kind === 'relay' ? (value ? 'on' : 'off') : Math.round(value / 0x01010101)}`).join(', ').slice(0, 60), values: m.values.map(({ track, value }) => ({ row: track.row, type: typeOf(setup, track.row, Number(track.id.split('/')[1])), value })).sort((a, b) => a.row - b.row || a.type - b.type) }));
+  const cues = moments.map((m) => ({ t: m.t, key: m.key, name: m.values.map(({ track, value }) => `${track.name} ${track.kind === 'relay' ? relaySays(value) : Math.round(value / 0x01010101)}`).join(', ').slice(0, 60), values: m.values.map(({ track, value }) => ({ row: track.row, type: typeOf(setup, track.row, Number(track.id.split('/')[1])), value })).sort((a, b) => a.row - b.row || a.type - b.type) }));
   const unique = [...new Map(cues.map((c) => [c.key, c])).values()], added = addCues(setup, unique, projectId), id = new Map(unique.map((c, i) => [c.key, added.setup.cues.items[added.places[i]].guid]));
   return { setup: added.setup, cues: cues.map((c) => ({ t: c.t, id: id.get(c.key) })) };
 }

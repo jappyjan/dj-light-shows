@@ -3,8 +3,10 @@
 //
 // A stage is { id, name, items, places }. An item is { id, kind, x, y, z, w, h, d, turn, lean, label }: `turn` as seen from above and `lean` as
 // seen from the front, in degrees. `places` has every light: { x, y, z, turn, lean, hang, swapPan, swapTilt, on: { item, s } }. A light that is `on`
-// something is `s` of the way along it, from 0 to 1, and moves with it. The window uses this file.
+// something is `s` of the way along it, from 0 to 1, and moves with it. What is connected to a relay box has a place too, under "row/at", and the
+// box has none (see onStage). The window uses this file.
 import { abilities } from './timeline.js';
+import { thingsOf, WIRES } from './wired.js';
 
 const DEG = Math.PI / 180, round = (v, step = 0.001) => Math.round(v / step) * step, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), tidy = (v) => Math.round(v * 1000) / 1000;
 /** Everything that can be put on a stage. `carries`: lights can hang on it. */
@@ -76,6 +78,7 @@ export function nearest(stage, p, view = 'front', reach = 0.35) {
 
 /** What a light looks like. */
 export function pictureKind(light, part = light.parts[0]) {
+  if (light.wire) return WIRES[light.wire.kind].picture;
   const a = abilities(light, part), has = (d) => part.channels.some((c) => c.does === d);
   if (a.moves) return 'mover';
   if (has('laser') || (a.risky && /laser/i.test(`${light.name} ${part.name}`))) return 'laser';
@@ -92,12 +95,17 @@ export function drawnAs(light, part, means = {}) {
   if (!means[`${part.row}/known`] || !['par', 'bar', 'lamp', 'other'].includes(kind)) return kind;
   return says('turn') ? 'derby' : kind === 'other' && says('lamp') ? 'lamp' : kind;
 }
-const FLOOR = new Set(['uv', 'hazer', 'laser', 'switch', 'other']);
+/** The parts of a light that can be seen. Relays cannot: what they switch is on the stage by itself. */
+export const shownParts = (light) => (light.wire ? light.parts : light.parts.filter((p) => pictureKind(light, p) !== 'switch'));
+/** Everything that has a place on a stage: the lights, without those that are only relays, and what is connected to relays. */
+export const onStage = (lights, wired) => [...lights.filter((l) => shownParts(l).length), ...thingsOf(lights, wired)];
+
+const FLOOR = new Set(['uv', 'hazer', 'laser', 'fan', 'thing', 'other']), WIDE = { bar: 1, uv: 0.6 };
 /** How far the parts of a light are from each other. Many pixels sit closer together, or a light could be wider than the room. */
-const space = (light) => Math.min(0.32, 2.56 / light.parts.length);
+const space = (light) => (light.wire ? (WIDE[pictureKind(light)] ?? 0.34) * (light.wire.size ?? 1) * 1.3 : Math.min(0.32, 2.56 / shownParts(light).length));
 /** How wide a light is, in metres. One with several parts is a bar with all of them side by side. */
-export const widthOf = (light) => (light.parts.length > 1 ? light.parts.length * space(light) : { bar: 1, uv: 0.6 }[pictureKind(light)] ?? 0.34);
-export const partOffset = (light, i) => (i - (light.parts.length - 1) / 2) * space(light);
+export const widthOf = (light) => { const n = shownParts(light).length; return n > 1 ? n * space(light) : (WIDE[pictureKind(light, shownParts(light)[0])] ?? 0.34) * (light.wire?.size ?? 1); };
+export const partOffset = (light, i) => (i - (shownParts(light).length - 1) / 2) * space(light);
 
 const placed = (stage, id, on, more = {}) => { const p = { turn: 0, hang: true, x: 0, y: 0, z: 0, ...more, on }; return { ...p, ...spot(stage, p) }; };
 /** Free places for lights that have none: on a truss, stand or T-bar where there is one, others on the floor. `all` has the lights that hang there already, to know how wide they are. */
@@ -158,8 +166,8 @@ export function copyPlaces(stage, pairs, all) {
 }
 
 /** A simple room for a project that has no stage yet, with all its lights in it. */
-export function defaultStage(lights, name = 'Main stage') {
-  const stage = { id: 'first', name, items: [newItem('truss', 'truss', { w: 8, y: 3.2 }), newItem('tower', 'tower-left', { x: -4, h: 3.2 }), newItem('tower', 'tower-right', { x: 4, h: 3.2 }), newItem('desk', 'desk'), newItem('crowd', 'crowd')], places: {} };
+export function defaultStage(all, name = 'Main stage') {
+  const lights = all.filter((l) => shownParts(l).length), stage = { id: 'first', name, items: [newItem('truss', 'truss', { w: 8, y: 3.2 }), newItem('tower', 'tower-left', { x: -4, h: 3.2 }), newItem('tower', 'tower-right', { x: 4, h: 3.2 }), newItem('desk', 'desk'), newItem('crowd', 'crowd')], places: {} };
   const up = lights.filter((l) => !FLOOR.has(pictureKind(l))), down = lights.filter((l) => FLOOR.has(pictureKind(l)));
   stage.places = { ...spread(stage, up, 'truss') };
   stage.places = { ...stage.places, ...freePlaces(stage, down, lights) };

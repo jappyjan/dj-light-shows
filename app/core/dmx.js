@@ -5,6 +5,7 @@
 // knows about a device is in `means`, and only counts for what the values look like.
 import { levelAt, lookAt } from './original.js';
 import { FULL } from './timeline.js';
+import { thingsOf, wireLevel, wireState } from './wired.js';
 
 /** Kinds of ranges, as SoundSwitch numbers them. */
 const OPEN = 43, STROBE = 46;
@@ -33,9 +34,10 @@ const within = (r, v) => { const x = (v - r.from) / Math.max(1, r.to - r.from); 
  *   pattern  { name, shape, image, shake, scroll }: what is in the beam. `image` is a picture that somebody chose
  *   turn     how fast it turns, from -1 to 1. Below 0 is counterclockwise
  *   text     what cannot be drawn, such as "Preset 3"
- * `means` is from explain() in devices.js. How it moves is in motion.js.
+ * `means` is from explain() in devices.js. How it moves is in motion.js. What is connected to relays is in there too, by its own key, when
+ * `wired` says what that is (see wired.js).
  */
-export function meaning(values, lights, means = {}) {
+export function meaning(values, lights, means = {}, wired = null) {
   const out = new Map();
   for (const l of lights) {
     for (const p of l.parts) out.set(p.row, partOf(values, l, p, means));
@@ -53,6 +55,7 @@ export function meaning(values, lights, means = {}) {
     }
     m.level = 0;
   }
+  for (const t of thingsOf(lights, wired)) { const s = wireState(t.wire, wireLevel(t.wire, values[t.n] ?? 0, means[t.id])); for (const p of t.parts) out.set(p.row, s); }
   return out;
 }
 
