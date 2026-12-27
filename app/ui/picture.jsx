@@ -41,7 +41,7 @@ function Thing({ i, top }) {
   if (k === 'desk') return <g fill="#08080a" stroke="#77738a" strokeWidth="2"><path stroke="none" d={`M-24 ${-h - 12}q-2-36 11-44-4-24 13-24t13 24q13 8 11 44z`} /><path d={`M${-w / 2} 0L${-w * 0.44} ${-h}H${w * 0.44}L${w / 2} 0z`} /><path fill="#2a2830" d={`M${-w * 0.38} ${-h - 8}h${w * 0.25}v8h${-w * 0.25}zM${w * 0.13} ${-h - 8}h${w * 0.25}v8h${-w * 0.25}zM-18 ${-h - 12}h36v12h-36z`} /></g>;
   if (k === 'speaker') return <g fill="#101014" stroke="#77738a" strokeWidth="2"><rect x={-w / 2} y={-h} width={w} height={h} rx="4" /><circle cy={-h * 0.36} r={Math.min(w * 0.38, h * 0.26)} fill="#1d1c22" /><circle cy={-h * 0.78} r={Math.min(w * 0.2, h * 0.12)} fill="#1d1c22" /></g>;
   if (k === 'screen') return <g stroke="#77738a" strokeWidth="3"><rect x={-w / 2} y={-h} width={w} height={h} fill="#23212b" /><path stroke="none" fill="#ffffff0a" d={`M${-w / 2} ${-h}h${w * 0.6}l${-w * 0.3} ${h}h${-w * 0.3}z`} /></g>;
-  if (k === 'crowd') { const n = Math.max(2, Math.round(w / 46)), s = w / n; return <path fill="#050506" stroke="#5d5a69" strokeWidth="1.5" d={`M${-w / 2} 0${[...Array(n)].map((_, j) => { const up = h * (0.86 + (j * 7) % 5 / 35), x = -w / 2 + j * s, r = Math.min(s * 0.24, h * 0.3); return `L${x} ${-up + r * 2.7}Q${x + s * 0.12} ${-up + r * 2} ${x + s / 2 - r * 0.6} ${-up + r * 1.8}A${r} ${r} 0 1 1 ${x + s / 2 + r * 0.6} ${-up + r * 1.8}Q${x + s * 0.88} ${-up + r * 2} ${x + s} ${-up + r * 2.7}`; }).join('')}L${w / 2} 0z`} />; }
+  if (k === 'crowd') { const n = Math.max(2, Math.round(w / 46)), s = w / n; return <path fill="#050506" fillOpacity=".6" stroke="#5d5a69" strokeWidth="1.5" d={`M${-w / 2} 0${[...Array(n)].map((_, j) => { const up = h * (0.86 + (j * 7) % 5 / 35), x = -w / 2 + j * s, r = Math.min(s * 0.24, h * 0.3); return `L${x} ${-up + r * 2.7}Q${x + s * 0.12} ${-up + r * 2} ${x + s / 2 - r * 0.6} ${-up + r * 1.8}A${r} ${r} 0 1 1 ${x + s / 2 + r * 0.6} ${-up + r * 1.8}Q${x + s * 0.88} ${-up + r * 2} ${x + s} ${-up + r * 2.7}`; }).join('')}L${w / 2} 0z`} />; }
   return <rect x={-w / 2} y={-h} width={w} height={h} rx="3" fill={k === 'riser' ? '#24222b' : '#1a191f'} stroke="#77738a" strokeWidth="2" />;
 }
 const heads = (w, d) => { const out = [], n = Math.max(1, Math.floor(w / 48)), m = Math.max(1, Math.floor(d / 48)); for (let a = 0; a < n; a++) for (let b = 0; b < m; b++) out.push([(a + 0.5) / n * w - w / 2 + (b % 2 ? 10 : -10), (b + 0.5) / m * d - d / 2]); return out; };
@@ -74,7 +74,11 @@ export const GOBOS = {
   trefoil: <g {...line}>{round(3, () => <path d="M0 0C-30 -22 -20 -46 0 -46S30 -22 0 0z" />)}</g>, ring: <circle {...line} strokeWidth="5" r="41" />, flower: round(6, () => <ellipse cy="-27" rx="10" ry="18" />),
   any: <>{round(3, () => <path d="M-7 -14L9 -18L14 -40L-12 -36z" />)}{round(3, () => <circle cx="20" cy="-12" r="6" />)}</>,
 };
-const Gobos = ({ id }) => Object.entries(GOBOS).map(([k, g]) => <symbol key={k} id={`${id}gobo-${k}`} viewBox="-50 -50 100 100" overflow="visible"><g fill="currentColor">{g}</g></symbol>);
+/** `images` are pictures that somebody chose for a device of their own: white where the light goes through. They take the colour of the light. */
+const Gobos = ({ id, images }) => <>{Object.entries(GOBOS).map(([k, g]) => <symbol key={k} id={`${id}gobo-${k}`} viewBox="-50 -50 100 100" overflow="visible"><g fill="currentColor">{g}</g></symbol>)}
+  {images.map((src, n) => <symbol key={src} id={`${id}gobo-own${n}`} viewBox="-50 -50 100 100" overflow="visible"><mask id={`${id}mask${n}`} maskUnits="userSpaceOnUse" x="-50" y="-50" width="100" height="100"><image href={src} x="-50" y="-50" width="100" height="100" /></mask><rect x="-50" y="-50" width="100" height="100" fill="currentColor" mask={`url(#${id}mask${n})`} /></symbol>)}</>;
+/** One of them by itself, for choosing it. */
+export const GoboIcon = ({ shape, image, size = 30 }) => (image ? <i className="gobo-icon" style={{ width: size, height: size, maskImage: `url(${image})` }} aria-hidden="true" /> : <svg width={size} height={size} viewBox="-50 -50 100 100" fill="currentColor" aria-hidden="true">{GOBOS[shape] ?? GOBOS.any}</svg>);
 
 /**
  * One view of a stage. `means` says what is known about the values (see explain() in core/devices.js). `frame()` gives a Map from row to what that part does right now (see core/dmx.js), and is asked again while `running`.
@@ -87,6 +91,8 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
   const [x0, x1, y0, y1] = useMemo(() => bounds(within, top), [within, top]), k = Math.min(room[0] / (x1 - x0), room[1] / (y1 - y0)) * zoom, w = room[0] / k, h = room[1] / k; let left = (x0 + x1) / 2 - w / 2 + move[0] * M, up = top || zoom > 1 ? (y0 + y1) / 2 - h / 2 + move[1] * M : y1 - h + (h - y1 + y0) * 0.3 + move[1] * M;
   const at = (p) => [p.x * M, top ? -p.z * M : -p.y * M], places = useMemo(() => new Map(lights.map((l) => { const p = stage.places[l.id]; return [l.id, p && { ...p, ...spot(stage, p) }]; })), [stage, lights]);
   const kinds = useMemo(() => new Map(lights.flatMap((l) => l.parts.map((p) => [p.row, drawnAs(l, p, means ?? undefined)]))), [lights, means]);
+
+  const images = useMemo(() => [...new Set(Object.values(means ?? {}).flatMap((l) => l.flatMap((r) => r.image ?? [])))], [means]);
 
   // Names of lights that are close to each other go below one another.
   const size = Math.max(12, 13 / k), short = (n) => (n.length > 22 ? `${n.slice(0, 20).trim()}…` : n), levels = new Map(), put = [];
@@ -121,8 +127,8 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
           const c = m?.colours?.[i % m.colours.length], a = (m?.spin ?? 0) * Math.PI / 180 + i / rays.length * 2 * Math.PI;
           if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
         }
-        const gobo = el.querySelector('.gobo'), shape = s?.pattern && special > 0 ? s.pattern.shape : null;
-        if (gobo.dataset.shape !== (shape ?? '')) { gobo.dataset.shape = shape ?? ''; if (shape) gobo.firstChild.setAttribute('href', `#${id}gobo-${GOBOS[shape] ? shape : 'any'}`); }
+        const gobo = el.querySelector('.gobo'), p0 = s?.pattern && special > 0 ? s.pattern : null, shape = p0 && (p0.image ? `own${images.indexOf(p0.image)}` : GOBOS[p0.shape] ? p0.shape : 'any');
+        if (gobo.dataset.shape !== (shape ?? '')) { gobo.dataset.shape = shape ?? ''; if (shape) gobo.firstChild.setAttribute('href', `#${id}gobo-${shape}`); }
         if (shape) gobo.setAttribute('transform', `translate(${(m.sway * 1.1).toFixed(1)} ${top ? 235 : 300}) scale(1 ${(1 / b.length).toFixed(2)}) rotate(${(m.spin + m.sway).toFixed(1)})`);
         const says = s?.text && (special > 0 || !s.pattern) ? s.text : '', text = el.querySelector('.says');
         if (text.textContent !== says) text.textContent = says;
@@ -142,7 +148,7 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
       <Thing i={i} top={top} />{edit && ring}
       {i.label && <text y={top ? 5 : -i.h * M / 2 + 6} textAnchor="middle" className="stagename">{i.label}</text>}</g>; };
   return <div className={`stage${dim ? ' dim' : ''}`} data-view={view}><svg ref={svg} viewBox={`${left} ${up} ${w} ${h}`} style={{ fontSize: size }} role={edit ? 'group' : 'img'} aria-label={`${label}, ${top ? 'from above' : 'from the front'}`} onPointerDown={edit ? (e) => edit.down(e, null, view) : undefined}>
-    <defs><Gobos id={id} />
+    <defs><Gobos id={id} images={images} />
       <linearGradient id={`${id}w`} x2="0" y2="1"><stop stopColor="#1b1a20" /><stop offset="1" stopColor="#0d0c10" /></linearGradient>
       {top && <pattern id={`${id}m`} width={M} height={M} patternUnits="userSpaceOnUse"><path d={`M${M} 0H0V${M}`} fill="none" stroke="#25232b" strokeWidth="2" /></pattern>}
     </defs>
@@ -165,7 +171,7 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
           </g>)}
         </g>
         {edit && <rect className="ring" x={-wide / 2 - 8} y={top ? -26 : low - (flip ? 22 : 34)} width={wide + 16} height={top ? 52 : 50} rx="8" vectorEffect="non-scaling-stroke" />}
-        {names && <text y={(top ? 40 : flip ? 64 : 30) + (levels.get(l.id) ?? 0) * size * 1.15} textAnchor="middle" className="stagename">{short(l.name)}</text>}
+        {names && <text y={(top ? 40 : flip ? 60 + size * 1.15 : 30) + (levels.get(l.id) ?? 0) * size * 1.15} textAnchor="middle" className="stagename">{short(l.name)}</text>}
         {edit?.chosen.has(what) && edit.chosen.size === 1 && <circle className="grip" cx={Math.sin(-(top ? p.turn : (p.lean ?? 0) + (p.hang ? 0 : 180)) * Math.PI / 180) * 90} cy={Math.cos((top ? p.turn : (p.lean ?? 0) + (p.hang ? 0 : 180)) * Math.PI / 180) * 90} r={8 / k} vectorEffect="non-scaling-stroke" data-grip="turn" onPointerDown={(e) => edit.pull(e, l, 'turn', view)}><title>Turn</title></circle>}
       </g>;
     })}

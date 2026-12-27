@@ -1,13 +1,16 @@
 // Lights and room: what lights there are, where they are, and everything else on the stage.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clashes, copyLight, freeChannels, howMany, newNames, nextRow, renamed } from '../core/copies.js';
+import { lightFrom } from '../core/device.js';
 import { LOOKS } from '../core/looks.js';
 import { DOES, LIMITS, problems } from '../core/lights.js';
 import { copyItems, defaultStage, detach, freePlaces, KINDS as THINGS, moveBy, nearest, newItem, overhang, pictureKind, pulled, removeItems, seen, setItem, setPlace, spread } from '../core/stage.js';
 import { abilities } from '../core/timeline.js';
-import { Device } from './devices.jsx';
+import { api } from './api.js';
+import { Device, DeviceSearch } from './devices.jsx';
 import { GROUPS, KINDS, makeLight, named, WORDS } from './kinds.js';
 import { LookPreview } from './looks.jsx';
+import { MakeDevice } from './making.jsx';
 import { Choice, clamp, count, Icon, newId, NumberField, Sheet, TextField, typing, useKey, useLatest } from './parts.jsx';
 import { Fixture, spotOf, StageView } from './picture.jsx';
 import { useTry } from './see.js';
@@ -121,7 +124,7 @@ export function Stage({ doc, known, change, say, stages, stage, setStageId, abou
   const finish = () => {
     const { lights: made, places } = draft, missing = made.filter((l) => !places[l.id]);
     change((d) => { const list = d.stages.length ? d.stages : [stage]; return { ...d, // While they were placed, an undo can have set the counter back.
-      nextId: nextRow(made, d.nextId), ...(draft.from ? { devices: { ...d.devices, ...Object.fromEntries(made.map((l) => [l.id, { from: draft.from }])) } } : {}), lights: [...d.lights, ...made], stages: list.map((s) => { if (s.id !== stage.id) return s; const some = { ...s, places: { ...s.places, ...places } }; return { ...some, places: { ...some.places, ...freePlaces(some, missing) } }; }) }; });
+      nextId: nextRow(made, d.nextId), ...(draft.from ? { devices: { ...d.devices, ...Object.fromEntries(made.map((l) => [l.id, { from: draft.from }])) } } : {}), lights: [...d.lights, ...made], stages: list.map((s) => { if (s.id !== stage.id) return s; const some = { ...s, places: { ...s.places, ...places } }; return { ...some, places: { ...some.places, ...freePlaces(some, missing, [...d.lights, ...made]) } }; }) }; });
     setDraft(null); setAdding(false); choose(...made.map((l) => `light ${l.id}`));
   };
 
@@ -138,8 +141,8 @@ export function Stage({ doc, known, change, say, stages, stage, setStageId, abou
 
   return <div className="side-by-side">
     <aside className="panel" aria-label="Lights and stage">
-      {adding || draft ? <Wizard {...{ doc, stage, draft, setDraft, finish, close: () => { setDraft(null); setAdding(false); } }} />
-        : light ? <Light key={light.id} {...{ light, doc, known, setDevice, setLight, stage, setStage, remove, copy, back: () => choose(), wrong: wrong.filter((w) => w.light === light.id || w.with === light.id) }} />
+      {adding || draft ? <Wizard {...{ doc, known, say, stage, draft, setDraft, finish, close: () => { setDraft(null); setAdding(false); } }} />
+        : light ? <Light key={light.id} {...{ light, doc, known, say, setDevice, setLight, stage, setStage, remove, copy, back: () => choose(), wrong: wrong.filter((w) => w.light === light.id || w.with === light.id) }} />
           : item ? <Thing key={item.id} {...{ item, setStage, remove, copy, back: () => choose() }} />
             : chosen.size > 1 ? <><Top back={() => choose()} title={`${chosen.size} things`} /><div className="buttons"><button onClick={copy}>Copy</button><button className="bad" onClick={remove}>Remove</button></div><p className="soft">Drag to move them together.</p></>
               : <>
@@ -184,9 +187,9 @@ function Stages({ doc, change, say, stages, stage, setStageId }) {
 }
 
 /** What is it, which mode, how many, which numbers, and where. */
-function Wizard({ doc, stage, draft, setDraft, finish, close }) {
-  const [kind, setKind] = useState(null), [mode, setMode] = useState(null), [own, setOwn] = useState(LIMITS.general), [many, setMany] = useState(1), [made, setMade] = useState(null), [on, setOn] = useState(() => stage.items.find((i) => i.kind === 'truss')?.id ?? '');
-  const k = KINDS[kind], does = mode === 'own' || (k && !k.modes.length) ? Array(own).fill('other') : k?.modes[mode]?.[1], size = does?.length ?? 1, most = howMany(doc.lights, size), bad = made ? clashes(doc.lights, made, size) : {};
+function Wizard({ doc, known, say, stage, draft, setDraft, finish, close }) {
+  const [kind, setKind] = useState(null), [device, setDevice] = useState(null), [make, setMake] = useState(null), [drop, setDrop] = useState(false), [mode, setMode] = useState(null), [own, setOwn] = useState(LIMITS.general), [many, setMany] = useState(1), [made, setMade] = useState(null), [on, setOn] = useState(() => stage.items.find((i) => i.kind === 'truss')?.id ?? '');
+  const k = device ?? KINDS[kind], from = device?.modes.find((m) => m.name === mode), does = device ? null : mode === 'own' || (k && !k.modes.length) ? Array(own).fill('other') : k?.modes[mode]?.[1], size = from?.size ?? does?.length ?? 1, most = howMany(doc.lights, size), bad = made ? clashes(doc.lights, made, size) : {};
   const fresh = (n, s = size) => { const a = freeChannels(doc.lights, s, n); return newNames(doc.lights, k.name, n).slice(0, a.length).map((name, i) => ({ name, address: a[i] })); };
   // Names and numbers that were typed stay. Untouched ones are made new, so that they fit together.
   const count_ = (n) => { setMany(n); setMade((l) => { if (!l || JSON.stringify(l) === JSON.stringify(fresh(l.length))) return fresh(n); if (n <= l.length) return l.slice(0, n); const all = [...doc.lights, ...l.map((m) => ({ ...m, size }))], a = freeChannels(all, size, n - l.length); return [...l, ...newNames(all, k.name, a.length).map((name, i) => ({ name, address: a[i] }))]; }); };
@@ -195,8 +198,20 @@ function Wizard({ doc, stage, draft, setDraft, finish, close }) {
     <label className="field"><span>Or spread out on</span><select value={on} onChange={(e) => setOn(e.target.value)}>{stage.items.filter((i) => THINGS[i.kind].carries && i.kind !== 'stand').map((i, _, list) => { const same = list.filter((x) => x.kind === i.kind && !x.label); return <option key={i.id} value={i.id}>{i.label || `${THINGS[i.kind].name}${same.length > 1 ? ` ${same.indexOf(i) + 1}` : ''}`}</option>; })}<option value="">The floor</option></select></label>
     <button onClick={() => setDraft({ ...draft, places: spread(stage, draft.lights, on || null), placed: draft.lights.map((l) => l.id) })}>Spread out</button>
     <button className="main" onClick={finish}>{left ? 'Place the rest for me' : 'Done'}</button><button className="quiet" onClick={close}>Cancel</button></>; }
-  if (!kind) return <><div className="panel-top">{doc.lights.length > 0 && <button className="icon" aria-label="Back" onClick={close}><Icon n="back" /></button>}<h1>{doc.lights.length ? 'What is it?' : 'What light do you have?'}</h1></div><div className="kinds">{Object.entries(KINDS).map(([id, t]) => <button key={id} onClick={() => { setKind(id); setMode(t.modes.length ? null : 'own'); }}><Fixture kind={t.picture} size={54} /><b>{t.name}</b></button>)}</div></>;
-  const back = () => { if (made) setMade(null); else { setKind(null); setMode(null); } };
+  /** A device from the library or one's own. With one usable mode there is nothing to choose, but it is still said which one it is. */
+  const take = (d) => { const can = d.modes.filter((m) => !m.wrong); setDevice(d); setMade(null); setMany(1); setMode(can.length === 1 ? can[0].name : null); };
+  const uses = device?.mine ? doc.lights.filter((l) => known.devices[l.id]?.id === device.id) : [];
+  if (make) return <MakeDevice start={make} close={() => setMake(null)} done={(d) => { setMake(null); known.again(); take(d); }} />;
+  if (!kind && !device) return <><div className="panel-top">{doc.lights.length > 0 && <button className="icon" aria-label="Back" onClick={close}><Icon n="back" /></button>}<h1>{doc.lights.length ? 'What is it?' : 'What light do you have?'}</h1></div>
+    <DeviceSearch focus={false} label="Search by maker or name" put={take} none={(text) => <div className="nothing"><p><b>Nothing found for “{text}”.</b> Make this device yourself, or choose a kind below.</p><button onClick={() => setMake({ name: text })}>Make your own device…</button></div>} />
+    <h2>Or choose a kind</h2><div className="kinds">{Object.entries(KINDS).map(([id, t]) => <button key={id} onClick={() => { setKind(id); setMode(t.modes.length ? null : 'own'); }}><Fixture kind={t.picture} size={54} /><b>{t.name}</b></button>)}</div><button onClick={() => setMake({})}><Icon n="plus" size={16} />Make your own device…</button></>;
+  const back = () => { if (made) setMade(null); else { setKind(null); setDevice(null); setMode(null); } };
+  if (!made && device) return <><div className="panel-top"><button className="icon" aria-label="Back" onClick={back}><Icon n="back" /></button><h1>Which mode?</h1></div><p><b>{device.name}</b><br /><small>{[device.maker, device.mine ? 'made by you' : `from: ${device.source}`].filter(Boolean).join(', ')}</small></p><p className="soft">It is in the menu of the light.</p>
+    <div className="modes">{device.modes.map((m) => <button key={m.name} disabled={!!m.wrong} aria-pressed={mode === m.name} onClick={() => setMode(m.name)}><b>{m.name}</b><span>{m.wrong ? `Cannot be added: ${m.wrong}` : `${count(m.size, 'channel')}${m.parts.length > 1 ? `, ${count(m.parts.length, 'part')}` : ''}`}</span></button>)}</div>
+    {device.modes.every((m) => m.wrong) && <p className="soft">SoundSwitch’s files have no place for this device. Choose a kind instead, or make your own device with fewer channels in one part.</p>}
+    <button className="main" disabled={!from || !most} onClick={() => count_(1)}>Next</button>{from && !most && <p className="wrong" role="alert">There is no room for this light</p>}
+    {device.mine && <div className="buttons"><button onClick={async () => setMake({ device: await api.wholeDevice(device.id) })}>Edit device…</button><button className="bad" onClick={() => setDrop(true)}>Delete device…</button></div>}
+    {drop && <Sheet title={`Delete “${device.name}”?`} close={() => setDrop(false)}><p>{uses.length ? `${count(uses.length, 'light')} in this project ${uses.length === 1 ? 'is' : 'are'} this device. ${uses.length === 1 ? 'It stays and keeps' : 'They stay and keep'} working, but the picture does not know any more what the values mean.` : 'No light in this project is this device.'}</p><p className="soft">This cannot be undone. Lights in other projects stay too.</p><div className="foot"><button onClick={() => setDrop(false)}>Cancel</button><button className="bad" onClick={async () => { await api.dropDevice(device.id); known.again(); setDrop(false); setDevice(null); setMode(null); say(`“${device.name}” deleted`); }}>Delete</button></div></Sheet>}</>;
   if (!made) return <><div className="panel-top"><button className="icon" aria-label="Back" onClick={back}><Icon n="back" /></button><h1>{k.modes.length ? 'Which mode?' : 'How many channels?'}</h1></div><p className="soft">It is in the menu of the light.</p>
     <div className="modes">{k.modes.map(([what, d], i) => <button key={what} aria-pressed={mode === i} onClick={() => setMode(i)}><b>{d.length} channel{d.length === 1 ? '' : 's'}</b><span>{what}</span></button>)}{k.modes.length > 0 && <button aria-pressed={mode === 'own'} onClick={() => setMode('own')}><b>Another one</b><span>Say yourself what they do</span></button>}</div>
     {mode === 'own' && <Stepper label="Channels" value={own} min={1} max={64} set={setOwn} />}
@@ -206,11 +221,11 @@ function Wizard({ doc, stage, draft, setDraft, finish, close }) {
     <Stepper label={`${k.name}: how many`} value={many} min={1} max={most} set={count_} />{many === most && <p className="soft">{most === 1 ? 'Only one fits.' : `No more than ${most} fit.`}</p>}
     <h2>Set these numbers</h2><p className="soft">Each light needs its own start number.</p>
     <ul className="copies">{made.map((m, i) => <li key={i}><TextField label={`Name ${i + 1}`} value={m.name} onChange={(name) => set(i, { name })} /><NumberField label="Number" className="red" value={m.address + 1} min={1} max={LIMITS.channels} onChange={(n) => set(i, { address: n - 1 })} />{bad[i] && <p className="wrong" role="alert">{bad[i]}</p>}</li>)}</ul>
-    <button className="main" disabled={Object.keys(bad).length > 0} onClick={() => setDraft({ lights: made.map((m, i) => makeLight(doc.nextId + i, m.name.trim(), m.address, does)), places: {}, placed: [] })}>Next: place {many === 1 ? 'it' : 'them'}</button></>;
+    <button className="main" disabled={Object.keys(bad).length > 0} onClick={() => { let next = doc.nextId; setDraft({ lights: made.map((m) => { const l = from ? lightFrom(from, next, m.name.trim(), m.address) : makeLight(next, m.name.trim(), m.address, does); next = nextRow([l], next); return l; }), places: {}, placed: [], ...(from ? { from: { id: device.id, mode: from.name } } : {}) }); }}>Next: place {many === 1 ? 'it' : 'them'}</button></>;
 }
 const Stepper = ({ label, value, min, max, set }) => <div className="stepper" role="group" aria-label={label}><button aria-label="One less" disabled={value <= min} onClick={() => set(value - 1)}>−</button><NumberField hidden label={label} value={value} min={min} max={max} onChange={set} /><button aria-label="One more" disabled={value >= max} onClick={() => set(value + 1)}>+</button></div>;
 
-function Light({ light, doc, known, setDevice, setLight, stage, setStage, remove, copy, back, wrong }) {
+function Light({ light, doc, known, say, setDevice, setLight, stage, setStage, remove, copy, back, wrong }) {
   const [detailed] = useState(() => wrong.some((w) => /what the others do/.test(w.text)));
   const place = stage.places[light.id], put = (more, merge) => setStage((s) => setPlace(s, light.id, more), merge && `${light.id} ${merge}`), moves = light.parts.some((p) => abilities(light, p).moves), carrier = place?.on && stage.items.find((i) => i.id === place.on.item), upright = !place?.hang, risky = light.parts.filter((p) => abilities(light, p).risky || p.channels.some((c) => c.does === 'relay'));
   const other = wrong.find((w) => /already used/.test(w.text)), free = () => { const [a] = freeChannels(doc.lights.filter((l) => l !== light), light.size, 1); if (a !== undefined) setLight(light.id, (l) => ({ ...l, address: a })); };
@@ -219,7 +234,7 @@ function Light({ light, doc, known, setDevice, setLight, stage, setStage, remove
     <TextField label="Name" value={light.name} onChange={(name) => setLight(light.id, (l) => renamed(l, name), 'name')} />
     <NumberField label="Number on the light" className="red" value={light.address + 1} min={1} max={LIMITS.channels - light.size + 1} onChange={(n) => setLight(light.id, (l) => ({ ...l, address: n - 1 }), 'address')} />
     {risky.length > 0 && <p className="soft">{light.parts.length > risky.length ? `${risky.map((p) => p.name.replace(` - ${light.name}`, '')).join(', ')}: only` : 'Only'} runs where you give it a block.</p>}
-    <Device {...{ light, known, chosen: doc.devices?.[light.id], set: (is) => setDevice(light.id, is) }} />
+    <Device {...{ light, known, chosen: doc.devices?.[light.id], set: (is) => setDevice(light.id, is), say }} />
     <div className="buttons"><Choice label="How it is fixed" small value={upright ? 'stand' : 'hang'} onChange={(v) => put({ hang: v === 'hang' })} list={[['hang', 'Hanging'], ['stand', 'Standing']]} />{carrier && <button onClick={() => setStage((s) => detach(s, light.id))}>Take off {THINGS[carrier.kind].name[0].toLowerCase()}{THINGS[carrier.kind].name.slice(1)}</button>}</div>
     {moves && <div className="ticks"><label className="tick"><input type="checkbox" checked={!!place?.swapPan} onChange={(e) => put({ swapPan: e.target.checked })} />Swap left and right</label><label className="tick"><input type="checkbox" checked={!!place?.swapTilt} onChange={(e) => put({ swapTilt: e.target.checked })} />Swap up and down</label></div>}
     <div className="buttons"><button onClick={copy}>Copy</button><button className="bad" onClick={remove}>Remove</button></div>

@@ -40,7 +40,7 @@ export const Choice = ({ label, value, onChange, list, small }) => <span classNa
 const sheets = [], watching = new Set(), shift = (go) => { go(); for (const f of watching) f(); };
 export const useTopSheet = () => useSyncExternalStore((f) => { watching.add(f); return () => watching.delete(f); }, () => sheets.at(-1) ?? null);
 /** A window in the window. Escape and a click beside it close it. The keyboard starts at its field or main button, and goes back to where it was. */
-export function Sheet({ title, close, children, wide }) {
+export function Sheet({ title, close, children, wide, className = wide ? 'wide' : undefined }) {
   const box = useRef(null);
   useLayoutEffect(() => {
     const d = box.current, was = document.activeElement;
@@ -48,7 +48,7 @@ export function Sheet({ title, close, children, wide }) {
     shift(() => sheets.push(d));
     return () => { d.close(); shift(() => sheets.splice(sheets.indexOf(d), 1)); if (was?.isConnected) was.focus({ preventScroll: true }); };
   }, []);
-  return <dialog ref={box} className={wide ? 'wide' : undefined} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} onPointerDown={(e) => { if (e.target === box.current) close(); }}><div><h2>{title}</h2>{children}</div></dialog>;
+  return <dialog ref={box} className={className} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onClose={() => { const d = box.current; /* The second Escape in a row closes it by itself. */ if (d?.isConnected && !d.open) { d.showModal(); close(); } }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} onPointerDown={(e) => { if (e.target === box.current) close(); }}><div><h2>{title}</h2>{children}</div></dialog>;
 }
 
 /** Whether the last thing the person used was the mouse. Then Space plays, also when a button was clicked just before. */
