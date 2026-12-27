@@ -9,6 +9,8 @@ import path from 'node:path';
 import { faults, makerOf, packed, whyNot } from '../core/devices.js';
 import { FIXES, OWN } from '../library/own.js';
 
+/** Makers that the databases write in more than one way. */
+const MAKERS = { cameo: 'Cameo', beamz: 'BeamZ', eurolite: 'Eurolite', fungeneration: 'Fun Generation', kam: 'KAM', ledj: 'LEDJ', megalite: 'MegaLite', pr: 'PR Lighting', prolights: 'Prolights', uking: 'UKing', imgstageline: 'IMG Stageline' };
 const PINNED = {
   ofl: { name: 'Open Fixture Library', repo: 'OpenLightingProject/open-fixture-library', commit: '965acfda6a492fd069840010cf0a1f30cf27bb9c', licence: 'MIT' },
   qlc: { name: 'QLC+', repo: 'mcallegari/qlcplus', commit: '41480336a480e1d2787f7c008b6f299fbaea95fb', licence: 'Apache-2.0' },
@@ -264,7 +266,7 @@ function shaped(m, type, name) {
       if (does === 'wheel' && mixes) does = 'other';
       if (['wheel', 'gobo', 'white', 'amber', 'uv'].includes(does)) { if (seen.has(does)) { if (canBeFine(does)) ranges = [{ from: 0, to: 255, name: c.name, what: 'lamp', colours: [{ white: '#ffffff', amber: '#ff8c1a', uv: '#7b2dff' }[does]], speed: 1 }]; does = 'other'; } else seen.add(does); }
       // Beside red, green and blue a macro at 0 leaves the colour to them. Without them, "blackout" is dark, whatever the database calls it.
-      if (does === 'other' && mixes && ranges.some((r) => r.what === 'colour')) ranges = ranges.map((r) => (r.from === 0 && r.what === 'closed' ? { ...r, what: 'none' } : r));
+      if (does === 'other' && mixes && ranges.some((r) => r.what === 'colour')) ranges = ranges.map((r) => (r.from === 0 && r.what === 'closed' ? { ...r, what: 'none', name: r.name.replace(/^black ?out$/i, 'No function') } : r));
       if (does === 'wheel') ranges = ranges.map((r) => (r.what === 'none' && /black ?out/i.test(r.name) ? { ...r, what: 'closed' } : r));
       // A light that mixes colours can be steady, also where the database only has "closed" for the values without strobe.
       if (does === 'strobe' && mixes && ranges[0]?.from === 0 && ranges[0].what === 'closed' && !ranges.some((r) => ['open', 'level'].includes(r.what))) ranges = [{ ...ranges[0], name: 'No strobe', what: 'open' }, ...ranges.slice(1)];
@@ -285,7 +287,7 @@ function shaped(m, type, name) {
 }
 
 function build(raw) {
-  const names = new Map(), d = { id: raw.id, maker: short(raw.maker, 60), name: short(raw.name, 80), codes: raw.codes.map((c) => short(c, 40)), source: raw.id.split('/')[0] };
+  const names = new Map(), maker = short(raw.maker, 60), d = { id: raw.id, maker: MAKERS[makerOf(maker)] ?? maker, name: short(raw.name, 80), codes: raw.codes.map((c) => short(c, 40)), source: raw.id.split('/')[0] };
   const says = (word) => new RegExp(word, 'i').test(raw.name) && !raw.modes.some((m) => m.channels.some((c) => new RegExp(word, 'i').test(c.name))), type = raw.type ?? (says('laser') ? 'Laser' : says('\\bhaze') ? 'Hazer' : says('\\bfog|\\bsmoke') ? 'Smoke' : null);
   const modes = raw.modes.filter((m) => { const fine = m.size > 0 && m.size <= 512 && m.channels.length; if (!fine) leave('modes without channels, or with more than 512', `${raw.id}: ${m.name}`); return fine; }).map((m) => shaped(m, type, d.name)).map((m) => { const n = names.get(m.name) ?? 0; names.set(m.name, n + 1); return n ? { ...m, name: `${m.name} (${n + 1})` } : m; });
   for (const [channel, ranges] of Object.entries(FIXES[raw.id] ?? {})) for (const m of modes) for (const p of m.parts) for (const c of p.channels) if (c.name === channel) c.ranges = ranges;
