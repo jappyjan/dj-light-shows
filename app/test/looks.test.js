@@ -14,6 +14,7 @@ import { buildFiles, newProject, openBase, openedProject, openShow, previewShow 
 import { checkBlocks, commonTracks, SHAPES, tracksOf } from '../core/timeline.js';
 import { describe, emptySetup } from '../core/setup.js';
 import { readSetup, writeSetup } from '../core/setup-format.js';
+import { toldBy } from '../core/devices.js';
 import { demoLights, demoProject, light, partyBar, setupWith } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-looks-'));
@@ -27,7 +28,7 @@ const doc = (show) => ({ ...seed, lights, nextId: 60, songs: [song], shows: [{ i
 /** What the written show does: a function from beat and row to { level, colour, … }. */
 function played(show) {
   const d = doc(show), made = previewShow(d, base, d.shows[0]), venue = made.show.venues[0].guid, picture = pictureOf(made, lights), ranges = rangesOf(made.setup, lights);
-  return { made, at: (beat, row) => lookAt(made.show, venue, String(row), clock(beat)), seen: (beat) => meaning(dmxAt(picture, lights, ranges, clock(beat)), lights, ranges), made, picture };
+  return { made, at: (beat, row) => lookAt(made.show, venue, String(row), clock(beat)), seen: (beat) => meaning(dmxAt(picture, lights, ranges, clock(beat)), lights, toldBy(ranges)), made, picture };
 }
 
 test('the made-up bar with several parts is a good light setup', () => assert.deepEqual(describe(readSetup(writeSetup(base.setup))), lights));
@@ -110,9 +111,9 @@ test('meaning: 16 bits, colour without a dimmer, unknown colour wheels stay whit
   assert.ok(Math.abs(m.get(1).pan - (128 * 256 + 64) / 65535) < 1e-9);
   assert.deepEqual([m.get(1).tilt, m.get(1).colour], [1, [255, 255, 255]]);
   assert.deepEqual([m.get(2).colour, m.get(2).level], [[0, 255, 0], 64 / 255]);
-  assert.deepEqual(meaning(v, all, { '1/4': [{ from: 70, to: 80, argb: 0xffff8000, kind: 89 }] }).get(1).colour, [255, 128, 0]);
+  assert.deepEqual(meaning(v, all, toldBy({ '1/4': [{ from: 70, to: 80, argb: 0xffff8000, kind: 89 }] })).get(1).colour, [255, 128, 0]);
   v.set([255, 100, 255, 51, 25, 9], 40);
-  const s = meaning(v, all, { '3/1': [{ from: 0, to: 9, kind: 43 }, { from: 10, to: 210, kind: 46 }] }).get(3);
+  const s = meaning(v, all, toldBy({ '3/1': [{ from: 0, to: 9, kind: 43 }, { from: 10, to: 210, kind: 46 }] })).get(3);
   assert.ok(Math.abs(s.strobe - 0.45) < 0.01 && s.laser === 0.2 && Math.abs(s.smoke - 25 / 255) < 1e-9 && s.gobo === 9 && s.colour[2] === 255);
 });
 

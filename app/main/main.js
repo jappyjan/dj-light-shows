@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
+import { explain, searchDevices, shownDevice } from '../core/devices.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
 import { forStick, readTags } from '../core/mp3.js';
@@ -207,7 +208,7 @@ function saveTo(doc, location, name) {
 }
 
 const receiver = new Receiver({ tell: (s) => tell('live', s), data: (v) => tell('dmx', v) });
-const setupOf = (doc) => applyLights(now.base?.setup ?? emptySetup(doc.id, doc.name), doc.lights, doc.id);
+const setupOf = (doc) => applyLights(now.base?.setup ?? emptySetup(doc.id, doc.name), doc.lights, doc.id, doc.devices);
 
 const actions = {
   start: () => { const { last } = settings(), work = last && readJson(workFile(last)); return { reopen: work && reachable(work) ? last : null }; },
@@ -276,7 +277,11 @@ const actions = {
   original: (from) => originalOf(originalFile(from)),
   /** What the live picture needs: the show as it would be saved right now. */
   preview: (doc, show) => { const made = previewShow(doc, now.base, show, originalFile); return { picture: pictureOf(made, doc.lights), ranges: rangesOf(made.setup, doc.lights) }; },
-  ranges: (doc) => rangesOf(setupOf(doc), doc.lights),
+  /** Which devices the lights are, and what their values mean. */
+  known: (doc) => explain(setupOf(doc), doc.lights, doc.devices),
+  /** Devices from the library. With `light` only those that it can be, and without a text those of its maker. */
+  devices: (text, light = null, maker = null) => searchDevices(String(text), 40, { light, maker }),
+  device: (id, light = null) => shownDevice(id, light),
   networkSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'),
   live: (on) => (on ? receiver.start() : receiver.stop()),
 };

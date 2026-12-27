@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
-const names = ['start', 'recent', 'create', 'open', 'openProject', 'openRecent', 'close', 'discard', 'reload', 'leave', 'keep', 'save', 'saveAs', 'export', 'backups', 'restore', 'reveal', 'songs', 'song', 'pickSongs', 'addFiles', 'attach', 'readSong', 'openShow', 'original', 'preview', 'ranges', 'live', 'networkSettings'];
+const names = ['start', 'recent', 'create', 'open', 'openProject', 'openRecent', 'close', 'discard', 'reload', 'leave', 'keep', 'save', 'saveAs', 'export', 'backups', 'restore', 'reveal', 'songs', 'song', 'pickSongs', 'addFiles', 'attach', 'readSong', 'openShow', 'original', 'preview', 'known', 'devices', 'device', 'live', 'networkSettings'];
 const events = ['menu', 'library', 'live', 'dmx'];
 contextBridge.exposeInMainWorld('bridge', {
   ...Object.fromEntries(names.map((n) => [n, (...args) => ipcRenderer.invoke(n, ...args)])),

@@ -21,6 +21,7 @@ import { applyLights, emptySetup } from '../core/setup.js';
 import { copyItems, defaultStage, moveBy, newItem, partOffset } from '../core/stage.js';
 import { findParts } from '../core/structure.js';
 import { tracksOf, valueStates } from '../core/timeline.js';
+import { toldBy } from '../core/devices.js';
 import { demoLights, demoProject, light, madeUpSong, partyBar, setupWith } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-edges-')); process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
@@ -111,8 +112,8 @@ test('dmx: a 16-bit head, white, amber and UV, a position, a colour wheel and a 
   const head = { id: 3, name: 'Head', address: 0, size: 6, parts: [{ row: 3, name: 'Head', channels: [{ at: 0, fine: 1, does: 'pan', name: 'Pan' }, { at: 2, fine: 3, does: 'tilt', name: 'Tilt' }, { at: 4, does: 'brightness', name: 'D' }, { at: 5, does: 'wheel', name: 'W' }] }] }, par = light(4, 'Par', 10, ['red', 'green', 'blue', 'white', 'amber', 'uv']), lights = [head, par], v = 'V';
   const row = (id, extra) => ({ id, owner: 1, lanes: [{ attr: 4, keys: [{ t: 0, level: 0xffffffa0 }] }], active: [{ start: 0, end: 1000 }], colours: [{ start: 0, end: 1000, from: 0xff0000ff, fromExtra: extra, to: 0xff0000ff, toExtra: extra }], strobes: [], positions: { presets: [{ guid: 'P', index: 0 }], at: [{ t: 0, index: 0 }] }, positionSpans: [{ start: 0, end: 1000 }], shapes: [] });
   const pic = { venue: v, cues: [], aims: { P: { 3: [0x40404040, 0xc0c0c0c0] } }, show: { venues: [{ guid: v, rows: [row(3, 0), row(4, 0x11223300)] }], main: { lanes: [], positions: { at: [], presets: [] } } } }, ranges = { '3/5': [{ from: 0, to: 9, argb: 0xffff0000 }, { from: 10, to: 19, argb: 0xff0000f0 }] }, x = dmxAt(pic, lights, ranges, 10);
-  assert.deepEqual([...x.slice(0, 6)], [0x40, 0x40, 0xc0, 0xc0, 255, 14]); assert.deepEqual([...x.slice(10, 16)], [0, 0, 255, 0x22, 0x11, 0x33]); assert.deepEqual(meaning(x, lights, ranges).get(3).colour, [0, 0, 240]);
-  x[20] = 255; x[21] = 3; assert.equal(meaning(x, [light(5, 'S', 20, ['brightness', 'strobe'])], { '5/1': [{ from: 0, to: 9, kind: 44 }] }).get(5).level, 0);
+  assert.deepEqual([...x.slice(0, 6)], [0x40, 0x40, 0xc0, 0xc0, 255, 14]); assert.deepEqual([...x.slice(10, 16)], [0, 0, 255, 0x22, 0x11, 0x33]); assert.deepEqual(meaning(x, lights, toldBy(ranges)).get(3).colour, [0, 0, 240]);
+  x[20] = 255; x[21] = 3; assert.equal(meaning(x, [light(5, 'S', 20, ['brightness', 'strobe'])], toldBy({ '5/1': [{ from: 0, to: 9, kind: 44 }] })).get(5).level, 0);
 });
 test('the ranges of a wheel are known without its colours', () => { const doc = { lights: [light(3, 'W', 0, ['brightness', 'wheel'])] }, setup = structuredClone(applyLights(emptySetup('p', 'P'), doc.lights, 'p')); for (const p of setup.venues.flatMap((x) => x.profiles)) for (const a of p.modes.flatMap((m) => m.cells.flatMap((c) => c.attributes))) if (a.type === 2) { a.wheel = null; a.ranges = [{ from: 1, to: 2, argb: 3, kind: 4 }]; } assert.deepEqual(rangesOf(setup, doc.lights), { '3/1': [{ from: 1, to: 2, argb: 3, kind: 4 }] }); });
 test('stage: not below the floor, parts side by side, a light stands on a stand, a copy is the same thing', () => {

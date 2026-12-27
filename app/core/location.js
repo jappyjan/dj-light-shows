@@ -1,7 +1,7 @@
 // A location is the folder a person opens: a stick, a music folder, a SoundSwitch folder or one project. This finds the projects in it, puts
 // together what the app knows about one, and saves into it.
 //
-// What SoundSwitch has no place for (stages, parts, looks, beat effects) is in a folder beside the project, `<name>.djlights/`:
+// What SoundSwitch has no place for (stages, parts, looks, beat effects, which device a light is) is in a folder beside the project, `<name>.djlights/`:
 //   project.json              { format, id, name, files: { file in the .ssproj: its hash when we saved }, doc }
 //   originals/<hash>.ssfile   shows as SoundSwitch made them, because an edited show refers to its original
 // It belongs to the project with the same ID, so a new name does not lose it.
@@ -77,7 +77,8 @@ function look(base) {
 /** The songs and shows in the app's own file. It can come from anywhere, so nothing in it may lead out of the location. */
 function checked(doc, location) {
   const songs = doc.songs.filter((s) => ID.test(s?.guid)).map(({ file, mp3, ...s }) => { const at = typeof file === 'string' && /\.mp3$/i.test(file) && path.join(location, ...file.split('/')); return at && inside(location, at) ? { ...s, mp3: at } : s; });
-  return { ...doc, songs, shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))) };
+  const devices = Object.fromEntries(Object.entries(doc.devices ?? {}).filter(([id, d]) => /^\d+$/.test(id) && d && typeof d === 'object').map(([id, { id: device, mode, from, like }]) => [id, { ...(typeof device === 'string' && typeof mode === 'string' ? { id: device, mode } : device === null ? { id: null } : {}), ...(typeof from?.id === 'string' && typeof from.mode === 'string' ? { from: { id: from.id, mode: from.mode } } : {}), ...(Number.isInteger(like) ? { like } : {}) }]));
+  return { ...doc, songs, ...(doc.devices ? { devices } : {}), shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))) };
 }
 
 /** The positions of the project, and after them those that were made in this app. */
@@ -94,7 +95,7 @@ export function openPlace(dir, location, { before = null, old = null } = {}) {
   if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], back: [], base: dir, name: base.name } : fresh, base, location, seen, key, notes, folder };
   const doc = { ...fresh, ...checked(own.doc, location), version: 2, base: dir, name: base.name, removed: [], back: [] };
   if (own.files?.[SETUP] !== seen[SETUP]) {
-    Object.assign(doc, { lights: fresh.lights, nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
+    Object.assign(doc, { lights: fresh.lights, ...(doc.devices ? { devices: Object.fromEntries(Object.entries(doc.devices).filter(([id]) => fresh.lights.some((l) => String(l.id) === id))) } : {}), nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
     notes.push('The lights were changed outside this app. You see them as they are in the project');
   }
   let away = 0;
@@ -119,7 +120,7 @@ function ownFiles(doc, base, id, folder, hashes, mp3s, location, originalFile) {
   return files;
 }
 /** Whether there is anything that SoundSwitch's own files do not say. */
-const plain = (doc, setup) => !doc.shows.length && !doc.songs.length && !doc.stages?.length && (!setup || !doc.positions || describePositions(setup).every((p) => doc.positions.some((x) => x.id === p.id)));
+const plain = (doc, setup) => !Object.keys(doc.devices ?? {}).length && !doc.shows.length && !doc.songs.length && !doc.stages?.length && (!setup || !doc.positions || describePositions(setup).every((p) => doc.positions.some((x) => x.id === p.id)));
 
 /** The projects in a folder that have this ID. A copy made in the Finder has the same one. */
 const withId = (folder, id) => projectsIn(folder).filter((d) => { try { return projectId(fs.readFileSync(path.join(d, '.ssproj'), 'utf8')) === id; } catch { return false; } });

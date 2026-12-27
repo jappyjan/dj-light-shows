@@ -11,6 +11,8 @@ import { commonTracks, tracksOf } from './timeline.js';
 export function follow(doc, before, saved) {
   let next = doc, lost = 0;
   if (doc.lights !== before.lights) {
+    const there = Object.fromEntries(Object.entries(doc.devices ?? {}).filter(([id]) => doc.lights.some((l) => String(l.id) === id)));
+    if (Object.keys(there).length !== Object.keys(doc.devices ?? {}).length) next = { ...next, devices: there };
     const own = tracksOf(doc.lights), usable = new Set([...commonTracks(own, { main: true, cues: true }), ...own].map((t) => t.id).concat('all', 'main', own.map((t) => String(t.row)))), known = (k) => usable.has(k) || (k.endsWith('/move') && usable.has(`${k.slice(0, -5)}/shape`));
     const shows = doc.shows.map((s) => {
       const blocks = s.blocks.filter((b) => usable.has(b.track)), parts = s.parts?.map((p) => (Object.keys(p.own ?? {}).every(known) ? p : { ...p, own: Object.fromEntries(Object.entries(p.own).filter(([k]) => known(k))) }));

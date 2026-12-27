@@ -33,7 +33,7 @@ let all = null;
 const FILE = () => [path.join(import.meta.dirname, 'devices.json'), path.join(import.meta.dirname, '../library/devices.json')].find((f) => fs.existsSync(f));
 function library() {
   if (all) return all;
-  const raw = new Map(), list = [], add = (id, maker, name, codes, get) => { raw.set(id, get); list.push({ id, maker, name, codes, by: makerOf(maker), words: words(name), keys: codes.map(plain).filter((c) => c.length > 4 && /\d/.test(c)), text: `${maker} ${name} ${codes.join(' ')}`.toLowerCase() }); };
+  const raw = new Map(), list = [], add = (id, maker, name, codes, get) => { raw.set(id, get); list.push({ id, maker, name, codes, by: makerOf(maker), called: plain(name), words: words(name), keys: codes.map(plain).filter((c) => c.length > 4 && /\d/.test(c)), text: `${maker} ${name} ${codes.join(' ')}`.toLowerCase() }); };
   for (const d of OWN) add(d.id, d.maker, d.name, d.codes, () => d);
   for (const x of JSON.parse(fs.readFileSync(FILE(), 'utf8')).devices) add(x[0], x[1], x[2], x[3], () => unpacked(x));
   return (all = { raw, list });
@@ -50,15 +50,19 @@ const words = (t) => flat(t).split(/[^a-z0-9]+/).filter(Boolean);
 /** "Chauvet", "Chauvet DJ" and "Chauvet Professional" are one maker. */
 export const makerOf = (t) => { const w = words(t), rest = w.filter((x) => !['dj', 'professional', 'pro', 'lighting', 'light', 'lights', 'gmbh', 'inc', 'ltd'].includes(x)), key = (rest.length ? rest : w).join(''); return { adj: 'american', americandj: 'american' }[key] ?? key; };
 
-/** The devices whose maker, name or model code has all the words in `text`. The best ones first. */
-export function searchDevices(text, most = 50) {
-  const parts = flat(text).split(/\s+/).filter(Boolean), whole = plain(text);
-  if (!whole) return { found: [], more: 0 };
+/**
+ * The devices whose maker, name or model code has all the words in `text`. The best ones first. With `light` only those that it can be. Without
+ * a text, those of one `maker`.
+ */
+export function searchDevices(text, most = 50, { light = null, maker = null } = {}) {
+  const parts = flat(text).split(/\s+/).filter(Boolean), whole = plain(text), by = maker && makerOf(maker);
+  if (!whole && !by) return { found: [], more: 0 };
   const hits = library().list.flatMap((d) => {
+    if (!whole && d.by !== by) return [];
     const t = flat(d.text), joined = plain(d.text);
     if (!parts.every((p) => t.includes(p) || (plain(p) && joined.includes(plain(p))))) return [];
-    const name = plain(d.name);
-    return [{ d, rank: name === whole || d.codes.some((c) => plain(c) === whole) ? 0 : name.startsWith(whole) || joined.startsWith(whole) ? 1 : parts.every((p) => d.words.some((w) => w.startsWith(plain(p)))) ? 2 : 3 }];
+    if (light && !deviceOf(d.id).modes.some((m) => fits(light, m))) return [];
+    return [{ d, rank: d.called === whole || d.codes.some((c) => plain(c) === whole) ? 0 : d.called.startsWith(whole) || joined.startsWith(whole) ? 1 : parts.every((p) => d.words.some((w) => w.startsWith(plain(p)))) ? 2 : 3 }];
   }).sort((a, b) => a.rank - b.rank || a.d.maker.localeCompare(b.d.maker) || a.d.name.localeCompare(b.d.name, 'en', { numeric: true }));
   return { found: hits.slice(0, most).map(({ d }) => ({ id: d.id, maker: d.maker, name: d.name, codes: d.codes })), more: Math.max(0, hits.length - most) };
 }
@@ -87,7 +91,7 @@ export function recognise(light, { maker, name }) {
   const own = words(name), known = new Set(own);
   for (let i = 0; i < own.length; i++) for (let n = 2; n < 5 && i + n <= own.length; n++) known.add(own.slice(i, i + n).join(''));
   const by = makerOf(maker), here = library().list.filter((d) => d.by === by || (d.by.length > 2 && known.has(d.by)));
-  const coded = here.filter((d) => d.keys.some((k) => known.has(k))), called = here.filter((d) => plain(d.name).length > 3 && (known.has(plain(d.name)) || d.words.every((w) => known.has(w))));
+  const coded = here.filter((d) => d.keys.some((k) => known.has(k))), called = here.filter((d) => d.called.length > 3 && (known.has(d.called) || d.words.every((w) => known.has(w))));
   // A device whose name has all the words of another one and more of them is meant, not the other one.
   const best = (coded.length ? coded : called).filter((d, _, list) => !list.some((x) => x !== d && x.words.length > d.words.length && d.words.every((w) => x.words.includes(w))));
   const possible = best.flatMap((d) => deviceOf(d.id).modes.filter((m) => fits(light, m)).map((m) => ({ id: d.id, mode: m.name })));
@@ -102,11 +106,14 @@ const SAYS = { SetShutterOpen: 'Open', SetShutterClosed: 'Closed', SetShutterStr
 const WORD = { open: 'Open', closed: 'Closed', strobe: 'Strobe', colour: 'Colour' };
 const hex = (argb) => `#${(argb & 0xffffff).toString(16).padStart(6, '0')}`;
 /** A range of a project in the words of the library. */
-const told = (r) => { const what = KINDS.get(r.kind) ?? 'other'; return { from: r.from, to: r.to, name: SAYS[r.name] ?? r.name, what, ...(r.argb != null && what === 'colour' ? { colours: [hex(r.argb)] } : {}), ...(what === 'strobe' ? { speed: 1 } : {}) }; };
+const told = (r) => { const what = KINDS.get(r.kind) ?? (r.argb != null ? 'colour' : 'other'); return { from: r.from, to: r.to, name: SAYS[r.name] ?? r.name, what, ...(r.argb != null && what === 'colour' ? { colours: [hex(r.argb)] } : {}), ...(what === 'strobe' ? { speed: 1 } : {}) }; };
+
+/** What a project alone says about values, for the picture. `ranges` are those of rangesOf() in picture.js. */
+export const toldBy = (ranges) => Object.fromEntries(Object.entries(ranges).map(([k, r]) => [k, joined(r)]));
 
 /** The ranges of the project, and between them what the library knows. A range without a name gets the one of the library. */
 export function joined(project, device = []) {
-  const mine = project.map(told).map((r) => { const same = device.find((d) => d.what === r.what && d.from <= (r.from + r.to) / 2 && (r.from + r.to) / 2 <= d.to); return { ...r, name: r.name || same?.name || WORD[r.what] || 'Something' }; });
+  const mine = project.map(told).map((r) => { const same = device.find((d) => (d.what === r.what || r.what === 'other') && d.from <= (r.from + r.to) / 2 && (r.from + r.to) / 2 <= d.to); return { ...(r.what === 'other' ? same : {}), ...r, what: r.what === 'other' ? same?.what ?? 'other' : r.what, name: r.name || same?.name || WORD[r.what] || 'Something' }; });
   // SoundSwitch lets a strobe begin at 0. When the device says that 0 is no strobe, it is not one.
   const still = device.find((d) => d.from === 0 && d.to === 0 && d.what === 'open'), first = mine.find((r) => r.from === 0 && r.to > 0 && r.what === 'strobe');
   if (still && first) first.from = 1;
@@ -130,19 +137,21 @@ export function partsIn(setup, lights) {
 export const rangesIn = (profile, a) => (a.wheel ? profile.wheels.find((w) => w.name === a.wheel)?.ranges : a.ranges) ?? [];
 
 /**
- * What the values of all channels mean: { devices, means, names }. `chosen` is what the person said (see the document in location.js):
- * { light: { id, mode } }, where an `id` of null is "not this device".
+ * What the values of all channels mean: { devices, means, names, makers }. `chosen` is what the person said (see the document in location.js):
+ * { light: { id, mode } }, where an `id` of null is "not this device". `from` is the same for a light that was added from the library.
  * `devices` says per light what it is: { id, mode, maker, name, source, own }, `own` when the person chose it. `means` is for the picture:
- * { "row/channel": ranges }, and { "row/master": [] } where a part only dims the others. Lights without a device only have in it what
- * they always had. `names` has everything that is known, for choosing a value.
+ * { "row/channel": ranges }, with { "row/known": [] } for the parts of a known device and { "row/master": [] } where one dims all the others.
+ * Lights without a device only have in it what they always had. `names` has everything that is known, for choosing a value,
+ * `makers` who made the others, as the project says.
  */
 export function explain(setup, lights, chosen = {}) {
-  const devices = {}, means = {}, names = {}, parts = partsIn(setup, lights);
+  const devices = {}, means = {}, names = {}, makers = {}, parts = partsIn(setup, lights);
   for (const l of lights) {
     const mine = chosen[l.id], first = parts.find((p) => p.light === l);
     let is = null;
-    if (mine && 'id' in mine) { const d = mine.id && deviceOf(mine.id), m = d?.modes.find((x) => x.name === mine.mode); if (m && fits(l, m)) is = { id: d.id, mode: m.name, own: true }; } else if (first?.profile) is = recognise(l, first.profile);
+    if (mine?.from && !('id' in mine)) { const m = deviceOf(mine.from.id)?.modes.find((x) => x.name === mine.from.mode); if (m && fits(l, m)) is = { ...mine.from }; } else if (mine && 'id' in mine) { const d = mine.id && deviceOf(mine.id), m = d?.modes.find((x) => x.name === mine.mode); if (m && fits(l, m)) is = { id: d.id, mode: m.name, own: true }; } else if (first?.profile) is = recognise(l, first.profile);
     const d = is && deviceOf(is.id), mode = d?.modes.find((m) => m.name === is.mode), at = new Map(mode?.parts.flatMap((p) => p.channels.map((c) => [c.at, c])));
+    if (first?.profile?.maker && first.profile.maker !== 'Own light') makers[l.id] = first.profile.maker;
     if (is) devices[l.id] = { ...is, maker: d.maker, name: d.name, source: SOURCES[d.source] };
     for (const p of l.parts) {
       const { profile, attributes = [] } = parts.find((x) => x.part === p) ?? {};
@@ -152,19 +161,22 @@ export function explain(setup, lights, chosen = {}) {
         names[key] = ranges;
         if (mode || (own.length && ['wheel', 'strobe'].includes(c.does))) means[key] = ranges;
       }
-      if (mode && l.parts.length > 1 && onlyDims(p)) means[`${p.row}/master`] = [];
+      if (mode) means[`${p.row}/known`] = [];
+      if (mode && masters(mode, p)) means[`${p.row}/master`] = [];
     }
   }
-  return { devices, means, names };
+  return { devices, means, names, makers };
 }
-/** A part without a light of its own: what it does counts for all parts. */
-const onlyDims = (p) => p.channels.some((c) => c.does === 'brightness') && !p.channels.some((c) => ['red', 'green', 'blue', 'white', 'amber', 'uv', 'wheel', 'gobo', 'pan', 'tilt', 'laser', 'hazer', 'smoke', 'relay'].includes(c.does));
+const LIT = ['red', 'green', 'blue', 'white', 'amber', 'uv', 'wheel'];
+/** Whether the brightness of this part counts for the others: they have the colours and no brightness of their own. */
+function masters(mode, p) {
+  const c = p.channels.find((x) => x.does === 'brightness'), mine = c && mode.parts.find((x) => x.channels.some((y) => y.at === c.at)), has = (x, ...list) => x.channels.some((y) => list.includes(y.does));
+  return mode.parts.length > 1 && mine?.name === 'Main' && !has(mine, ...LIT) && mode.parts.every((x) => x === mine || (has(x, ...LIT) && !has(x, 'brightness')));
+}
 
 // --- New lights ---------------------------------------------------------------------------------------------------------------
 
-/** The rows a light with this many parts takes. One with several has a row for the group, right before its first part. */
-export const rowsFor = (parts) => (parts > 1 ? parts + 1 : 1);
-/** A light of this device. `next` is the first free row. */
+/** A light of this device. `next` is the first free row. With several parts, the group of them takes that row and the parts come after it. */
 export function lightFrom(mode, next, name, address) {
   const many = mode.parts.length > 1, id = many ? next + 1 : next;
   return { id, name, address, size: mode.size, parts: mode.parts.map((p, i) => ({ row: id + i, name: many ? `${p.name} - ${name}` : name, channels: p.channels.map(({ at, fine, does, name: n }) => ({ at, ...(fine === undefined ? {} : { fine }), does, name: n })) })) };
@@ -176,8 +188,8 @@ export function whyNot(mode) {
   const text = first.text.replace(/^x: /, '');
   return /there twice/.test(text) ? `${text.split('. ')[0]} in one part, which cannot be written` : /more than/.test(text) ? `More than ${text.match(/\d+/)[0]} channels beside light and movement in one part, which cannot be written` : text;
 }
-/** What the window shows of a device: its modes, and why one cannot be used. */
-export const shownDevice = (id) => { const d = deviceOf(id); return d && { id: d.id, maker: d.maker, name: d.name, codes: d.codes, source: SOURCES[d.source], modes: d.modes.map((m) => ({ ...m, parts: m.parts.map((p) => ({ name: p.name, channels: p.channels.map(({ ranges, ...c }) => c) })), wrong: whyNot(m) })) }; };
+/** What the window shows of a device: its modes, whether `light` can be in one, and why one cannot be used for a new light. */
+export const shownDevice = (id, light = null) => { const d = deviceOf(id); return d && { id: d.id, maker: d.maker, name: d.name, codes: d.codes, source: SOURCES[d.source], modes: d.modes.map((m) => ({ ...m, parts: m.parts.map((p) => ({ name: p.name, channels: p.channels.map(({ ranges, ...c }) => c) })), wrong: whyNot(m), fits: !!light && fits(light, m) })) }; };
 
 // --- Checking -----------------------------------------------------------------------------------------------------------------
 
