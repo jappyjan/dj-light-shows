@@ -163,11 +163,16 @@ if (part === 'scratch') {
   const drawn = (name) => page.locator('.lightbox').evaluateAll((all, n) => all.map((g) => (g.querySelectorAll('[data-row]').length === 8 ? [...g.querySelectorAll('[data-row]')].map((e) => [e.style.getPropertyValue('--c'), e.style.getPropertyValue('--l'), e.querySelector('.gobo').dataset.shape, e.querySelector('.gobo').getAttribute('transform'), [...(e.querySelector('.rays')?.children ?? [])].map((r) => r.getAttribute('transform') + r.style.stroke)]) : null)).filter(Boolean), name);
   const looks = { quiet: { 2: 255, 9: 255, 15: 255, 20: 60, 22: 255, 26: 200, 28: 160, 32: 120, 34: 90, 35: 128, 37: 90, 40: 31, 41: 20, 42: 255, 43: 5, 44: 128, 46: 90, 49: 52, 50: 28, 51: 255, 52: 5 }, flashing: { 7: 120, 31: 200, 33: 90, 41: 150, 43: 40, 50: 220, 52: 180, 40: 240 } };
   await go('Live'); set(looks.quiet); values[52] = 0; values[53] = 0; values[58] = 0; values.set([255, 7, 200, 12, 0, 1], 60); values.set([200, 255, 90, 0, 0], 66); await dmx(); await page.locator('.status.connected').waitFor();
+  // The LED spot shows the colour of its programme channel.
+  const cameo = () => page.locator('.lightbox').evaluateAll((all) => all.map((g) => g.querySelectorAll('[data-row]')).filter((r) => r.length === 1 && r[0].style.getPropertyValue('--c') === 'rgb(255 0 255)' && Number(r[0].style.getPropertyValue('--l')) > 0.9).length);
+  values[52] = 255; values[57] = 55; await dmx(); assert.equal(await cameo(), 1, 'a colour programme');
   for (const name of ['quiet', 'flashing']) { set(looks[name]); await dmx(); const [a, b] = await drawn(); assert.deepEqual(a, b, `the bar from the library and the one made by hand look the same: ${name}`); if (name === 'quiet') assert.deepEqual([a[0][0], a[0][2], a[6][2], a[3][1] > 0], ['rgb(0 255 0)', 'swirl', 'star', true]); await shot(`49-live-${name}`); }
   set(looks.quiet); set({ 7: 0, 31: 0, 33: 0 }); await dmx(); await button('Channels').click(); const says = (n) => page.locator('.channel').nth(n - 1).evaluate((e) => [e.querySelector('b').textContent, e.querySelector('small').textContent]);
   await page.waitForTimeout(1100); set({ 41: 25 }); await dmx(); assert.deepEqual([await says(41), await says(112), await says(62), await says(500)], [['25', 'Gobo 4'], ['25', 'Gobo 4'], ['7', 'Preset 7'], ['0', '']]); assert.equal(await page.locator('.channel.changed').count(), 2); await shot('50-channels');
   const speed = await page.evaluate(() => new Promise((ok) => { let n = 0; const from = performance.now(), go_ = () => { if (++n === 60) ok(60000 / (performance.now() - from)); else requestAnimationFrame(go_); }; go_(); })); assert.ok(speed > 30, `${speed} pictures a second`);
   await button('Stage').last().click(); await page.locator('.status.connected').waitFor();
+  // With less movement wanted nothing flashes, and a sign says that it would
+  await page.emulateMedia({ reducedMotion: 'reduce' }); set(looks.flashing); await dmx(); assert.ok(await page.locator('[data-strobe=on]').count() >= 6); await page.waitForTimeout(300); await shot('57-live-less-movement'); await page.emulateMedia({ reducedMotion: 'no-preference' }); set(looks.quiet); set({ 41: 25 }); await dmx();
 
   // A picture of one's own for a pattern
   fs.writeFileSync(at('arrow.svg'), drawnPattern); fs.writeFileSync(at('notes.txt'), 'no picture'); fs.writeFileSync(at('broken.png'), 'no picture');
