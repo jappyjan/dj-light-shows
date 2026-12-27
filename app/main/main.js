@@ -277,6 +277,7 @@ const actions = {
   /** What the live picture needs: the show as it would be saved right now. */
   preview: (doc, show) => { const made = previewShow(doc, now.base, show, originalFile); return { picture: pictureOf(made, doc.lights), ranges: rangesOf(made.setup, doc.lights) }; },
   ranges: (doc) => rangesOf(setupOf(doc), doc.lights),
+  networkSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'),
   live: (on) => (on ? receiver.start() : receiver.stop()),
 };
 for (const [name, go] of Object.entries(actions)) ipcMain.handle(name, async (_, ...args) => {

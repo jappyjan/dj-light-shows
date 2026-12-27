@@ -19,7 +19,7 @@ A first version is in [`app/`](app/).
    fades, flowing colours, strobe, positions, movements, and a value for any other channel.*
 5. Assign shows to songs, find tempo and first beat by itself, save straight onto the stick, with backups. *Works.*
 6. Build the stage from the front and from above, and see every light on it while making a show. *Works, as a flat picture.*
-7. See live what the player tells the lights (Art-Net). *Works with a made-up sender, not tried with a real player yet.*
+7. See live what the player tells the lights (Art-Net). *Works with a real player.*
 
 ## What comes next
 

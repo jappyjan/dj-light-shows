@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { test } from 'node:test';
+import { networkBlocked } from '../../poc/src/artnet.js';
 import { Receiver } from '../core/artnet.js';
+import { withUuid } from '../tools/own-uuid.js';
 import { artDmx } from './demo.js';
 
 const until = async (is, what) => { for (let i = 0; i < 300; i++) { if (is()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`waited for: ${what}`); };
@@ -46,4 +48,29 @@ live('another program on the port, blocked by the Mac, and the answer to a playe
   const s = await socket(), poll = Buffer.alloc(14); poll.write('Art-Net\0', 'latin1'); poll.writeUInt16LE(0x2000, 8);
   const answer = new Promise((ok) => s.once('message', ok)); s.send(poll, port, '127.0.0.1'); assert.equal((await answer).readUInt16LE(8), 0x2100); await r.stop(); s.close();
   let give; const b = receiver({ open: async (o) => { give = o; return { close: (ok) => ok?.() }; } }); await b.start(); give.onError(Object.assign(new Error('x'), { code: 'EHOSTUNREACH' })); assert.equal(b.status.blocked, true); await b.stop();
+});
+
+live('a Mac that blocks the network without an error is noticed, and a new socket listens once it is allowed', async ({ receiver }) => {
+  let blocked = true, opened = 0, closed = 0, give; const told = [], r = receiver({ askEvery: 5, blocked: async () => blocked, tell: (s) => told.push([s.state, s.blocked]), open: async (o) => { give = o; opened++; return { close: (ok) => { closed++; ok?.(); } }; } });
+  await r.start(); await until(() => r.status.blocked, 'blocked'); assert.equal(r.status.state, 'waiting'); assert.equal(opened, 1);
+  blocked = false; await until(() => opened === 2, 'a new socket'); assert.equal(r.status.blocked, false); assert.equal(closed, 1);
+  give.onDmx({ universe: 0, values: Uint8Array.of(1) }, 'a'); assert.equal(r.status.state, 'connected');
+  blocked = true; await new Promise((ok) => setTimeout(ok, 30)); assert.equal(r.status.blocked, false, 'data that comes in proves that nothing is blocked');
+  await r.stop(); assert.deepEqual(told, [['waiting', false], ['waiting', true], ['waiting', false], ['connected', false], ['off', false]]); assert.equal(closed, 2);
+});
+
+test('only a refusal by the Mac counts as blocked', async () => {
+  const net = { lo0: [{ family: 'IPv4', address: '127.0.0.1' }, { family: 'IPv6', address: 'fe80::1' }], en0: [{ family: 'IPv4', address: '10.0.0.2' }, { family: 'IPv6', address: 'fe80::2' }], en5: [{ family: 'IPv6', address: 'fe80::3' }], utun1: [{ family: 'IPv4', address: '10.9.0.2' }, { family: 'IPv6', address: 'fe80::4' }] }, sent = [];
+  const ask = (code, more) => networkBlocked({ platform: 'darwin', interfaces: net, create: () => ({ once() {}, close() {}, send: (b, port, to, done) => { sent.push(to); done(code ? Object.assign(new Error(code), { code }) : null); } }), ...more });
+  assert.deepEqual([await ask('EHOSTUNREACH'), await ask(null), await ask('ENETDOWN'), await ask(null, { interfaces: {} }), await ask('EHOSTUNREACH', { platform: 'win32' })], [true, false, null, null, null]);
+  assert.equal(sent.length, 3); assert.ok(sent.every((a) => /^fe80::[0-9a-f:]+%en0$/.test(a)));
+});
+
+test('a packaged app gets an ID of its own in every architecture', () => {
+  const thin = (cpu) => { const b = Buffer.alloc(80, 9); b.writeUInt32LE(0xfeedfacf, 0); b.writeUInt32LE(cpu, 4); b.writeUInt32LE(2, 16); b.writeUInt32LE(5, 32); b.writeUInt32LE(16, 36); b.writeUInt32LE(0x1b, 48); b.writeUInt32LE(24, 52); return b; };
+  const head = Buffer.alloc(64); head.writeUInt32BE(0xcafebabe, 0); head.writeUInt32BE(2, 4); head.writeUInt32BE(64, 16); head.writeUInt32BE(144, 36);
+  const fat = Buffer.concat([head, thin(7), thin(12)]), made = withUuid(fat, 'x'), ids = [64, 144].map((at) => made.subarray(at + 56, at + 72).toString('hex'));
+  assert.notEqual(ids[0], ids[1]); assert.ok(ids.every((i) => i !== '09'.repeat(16))); assert.deepEqual(withUuid(fat, 'x'), made); assert.notDeepEqual(withUuid(fat, 'y'), made);
+  for (const at of [64, 144]) made.fill(9, at + 56, at + 72); assert.deepEqual(made, fat, 'nothing else changes');
+  assert.throws(() => withUuid(Buffer.alloc(100), 'x'));
 });

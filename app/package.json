@@ -1,7 +1,7 @@
 {
   "name": "dj-light-shows",
   "productName": "DJ Light Shows",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
@@ -14,7 +14,7 @@
     "start": "node build.js && electron .",
     "test": "node --test --test-timeout=60000 test/*.test.js",
     "walk": "node build.js && (node test/walk.js scratch & one=$!; node test/walk.js opened; two=$?; wait $one && exit $two)",
-    "package": "node build.js && electron-packager . \"DJ Light Shows\" --platform=darwin --out=out --overwrite --extend-info=info.plist --extra-resource=dist/licenses.txt --ignore='^/(core|main|ui|test|tools|out|prototype|node_modules|build.js|info.plist)($|/)' --prune=true"
+    "package": "node build.js && electron-packager . \"DJ Light Shows\" --platform=darwin --out=out --overwrite --extend-info=info.plist --extra-resource=dist/licenses.txt --ignore='^/(core|main|ui|test|tools|out|prototype|node_modules|build.js|info.plist)($|/)' --prune=true && node tools/own-uuid.js out/DJ*/*.app"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",

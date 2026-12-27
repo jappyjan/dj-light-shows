@@ -18,19 +18,19 @@ export function Live({ doc, attempt, stages, stage, setStageId }) {
     return () => { off.forEach((f) => f()); api.live(false).catch(() => {}); };
   }, [begin]);
   useEffect(() => { attempt(() => api.ranges(doc)).then((r) => r && setRanges(r)); }, [doc.lights, attempt]);
-  const frame = useCallback(() => (values.current ? meaning(values.current, doc.lights, ranges) : null), [doc.lights, ranges]), shown = s === 'connected' || s === 'lost';
+  const frame = useCallback(() => (values.current ? meaning(values.current, doc.lights, ranges) : null), [doc.lights, ranges]), shown = s === 'connected' || s === 'lost', blocked = status.blocked && s === 'waiting', says = blocked ? 'The Mac blocks the network' : SAYS[s];
   return <section className="live">
     <div className="tools">
-      <span className={`status ${s}`} role="status"><i />{SAYS[s]}{s === 'connected' && <small>{status.from}</small>}</span>
+      <span className={`status ${s}`} role="status"><i />{says}{s === 'connected' && <small>{status.from}</small>}</span>
       <span className="grow" />{stages.length > 1 && <select aria-label="Stage" value={stage.id} onChange={(e) => setStageId(e.target.value)}>{stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
       <Choice label="View" value={view} onChange={setView} list={[['front', 'Front'], ['top', 'Top'], ['both', 'Both']]} small /></div>
     <div className={`stages ${view}`}>{['front', 'top'].filter((v) => view === v || view === 'both').map((v) => <StageView key={v} {...{ stage, lights: doc.lights, view: v, frame: shown ? frame : null, running: shown, dim: s !== 'connected' }} />)}
-      {!shown && s !== 'off' && <div className="card" aria-live="polite"><h2>{SAYS[s]}</h2>
-        {status.blocked ? <><p>The Mac may be blocking the network.</p><p>Open System Settings, Privacy &amp; Security, Local Network. Turn on DJ Light Shows.</p><button className="main" onClick={begin}>Try again</button></>
+      {!shown && s !== 'off' && <div className="card" aria-live="polite"><h2>{says}</h2>
+        {blocked ? <><p>So the app cannot hear the Denon.</p><ol className="steps"><li>If the Mac asks about devices on your network, click Allow.</li><li>If not, turn on DJ Light Shows in System Settings, Privacy &amp; Security, Local Network. If it is on already, turn it off and on again.</li></ol><p className="soft">Still blocked? Quit the app and open it again.</p><button className="main" onClick={() => attempt(() => api.networkSettings())}>Open System Settings</button></>
           : s === 'waiting' ? <ol className="steps">{HELP.map((h) => <li key={h}>{h}</li>)}</ol>
             : s === 'busy' ? <><p>Close SoundSwitch and other lighting programs.</p><button className="main" onClick={begin}>Try again</button></>
               : <p>The player uses universe {status.universe}. Set it to universe 1.</p>}
-        {s === 'waiting' && !status.blocked && <p className="soft">Still nothing? Close other lighting programs. In System Settings, Privacy &amp; Security, Local Network, turn on DJ Light Shows.</p>}</div>}
+        {s === 'waiting' && !blocked && <p className="soft">Still nothing? Close other lighting programs. In System Settings, Privacy &amp; Security, Local Network, turn on DJ Light Shows.</p>}</div>}
       {s === 'lost' && <div className="card small" role="alert"><h2>Signal lost</h2><p>It connects again by itself.</p></div>}</div>
   </section>;
 }
