@@ -50,6 +50,9 @@ npm start
    that is on when the value is low: it changes the picture and the words, not what is saved. All of this is only in the app: the SoundSwitch
    project does not change.
 
+   A light can have four relay channels. Add a box with eight as two boxes, the second one four numbers later. If the app does not know that
+   something is a relay box, because its channels have other names, click on it and choose "It is a relay box".
+
    ![What is connected to a relay box](../docs/pictures/relay-box.png)
 
    ![Several lights at once](../docs/pictures/copies.png)
