@@ -9,19 +9,22 @@ import { _electron as electron } from 'playwright-core';
 import { readScript } from '../../poc/src/script.js';
 import { readTags } from '../core/mp3.js';
 import { openBase, openedProject } from '../core/project.js';
-import { artDmx, demoProject, demoSong } from './demo.js';
+import { OWN } from '../library/own.js';
+import { artDmx, demoProject, demoSong, drawnPattern } from './demo.js';
 
+/** Not the usual port, so that a player or this app can be running at the same time. */
+const PORT = { scratch: 16454, opened: 16455, devices: 16456 }[process.argv[2] ?? 'scratch'];
 const root = path.resolve(import.meta.dirname, '..'), part = process.argv[2] ?? 'scratch', pictures = path.join(root, 'out/pictures'), work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-'));
 fs.mkdirSync(pictures, { recursive: true });
 const at = (n) => path.join(work, n), all = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).sort().filter((n) => fs.statSync(path.join(dir, n)).isFile()).map((n) => [n, fs.readFileSync(path.join(dir, n)).toString('base64')]));
 const changed = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((n) => a[n] !== b[n]).sort();
 const song = (n, title, bpm, first, note) => { demoSong(at(n), { title, bpm, first, note }); return { mp3: at(n), title, artist: 'Demo Band', bpm, first, ms: 96000 }; };
-if (part === 'scratch') fs.mkdirSync(at('stick'));
+if (part !== 'opened') fs.mkdirSync(at('stick'));
 
 let app, page, choose;
 const errors = [], watch = !!process.env.WATCH;
 const launch = async () => {
-  app = await electron.launch({ args: [root, `--user-data-dir=${at('user')}`], cwd: root }); page = await app.firstWindow();
+  app = await electron.launch({ args: [root, `--user-data-dir=${at('user')}`], cwd: root, env: { ...process.env, DJ_ARTNET_PORT: String(PORT) } }); page = await app.firstWindow();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.setDefaultTimeout(6000);
@@ -106,6 +109,84 @@ if (part === 'scratch') {
   await button(/LED spot 1/).first().click(); await page.locator('.panel').getByRole('textbox', { name: 'Name' }).fill('Left spot'); await page.waitForTimeout(500); await crash(); await launch();
   await page.locator('.saved.not').waitFor(); await go('Stage'); await page.locator('.list b', { hasText: 'Left spot' }).waitFor(); await button('All projects').click(); await shot('11-unsaved'); await button('Don’t save').click(); await button(/^Party Room/).waitFor(); await shot('12-recent');
   assert.deepEqual(changed(files, all(at('stick'))), []);
+} else if (part === 'devices') {
+  let panel, sheet, search; const again = () => { panel = page.locator('.panel'); sheet = page.getByRole('dialog'); search = panel.getByRole('searchbox'); }; again();
+  const BAR = OWN[0].modes[0], field = (name) => sheet.getByRole('textbox', { name, exact: true }), choice = (name) => sheet.getByRole('combobox', { name, exact: true }), press = (name) => sheet.getByRole('button', { name, exact: true }).click();
+  const place = async () => { await button(/^Next: place/).click(); await button('Place the rest for me').click(); await button('Back').first().click(); };
+  await button(/^New project/).click(); await page.getByRole('textbox', { name: 'Name' }).fill('Party Room'); await button('Start').click();
+
+  // From the library, only with the keyboard
+  await page.getByRole('heading', { name: 'What light do you have?' }).waitFor(); await search.fill('gigbar move ils'); await panel.locator('.found button').first().waitFor(); await shot('40-search');
+  await search.press('Enter'); await button(/^52 channels \(EU\)/).click(); await shot('41-modes'); await button('Next').click(); await place();
+  const add = async (text, mode, many = 1) => { await button('Add a light').click(); await search.fill(text); await panel.locator('.found button').first().click(); if (mode) await button(mode).click(); await button('Next').click(); for (let i = 1; i < many; i++) await button('One more').click(); await place(); };
+  await add('CLPFLAT1TRI3WIR', /^6 channels|^6-channel/i); await add('nh-110', null); await add('wled', /preset/i, 3);
+
+  // Nothing found: a simple one, made in a moment
+  await button('Add a light').click(); await search.fill('Starfall 5'); await panel.getByText('Nothing found for').waitFor(); await shot('42-nothing');
+  await panel.locator('.nothing').getByRole('button', { name: 'Make your own device…' }).click(); assert.equal(await field('Name').inputValue(), 'Starfall 5'); await field('How many channels').fill('5'); await shot('43-own-name'); await press('Next');
+  for (const [i, does] of ['brightness', 'red', 'green', 'blue', 'strobe'].entries()) await choice(`What channel ${i + 1} does`).selectOption(does);
+  await page.waitForTimeout(200); await shot('44-own-simple'); await press('Save device'); await button('Next').click(); await place();
+
+  // A big one with everything, typed like from a manual: first what comes only once, the rest as copies
+  await button('Add a light').click(); await button('Make your own device…').last().click(); await field('Name').fill('Big bar'); await field('How many channels').fill('52'); await press('Next'); await press('It has several parts or modes'); await field('Name of the mode').fill(BAR.name);
+  const type = async (r, i) => {
+    const li = sheet.locator('.values > li').nth(i); await press(i ? 'Next values' : 'Values');
+    await li.getByLabel(/^What .* is$/).selectOption(r.what); await li.getByLabel(/^First value/).fill(String(r.from)); await li.getByLabel(/^Last value/).fill(String(r.to)); await li.getByLabel(/^Name of/).fill(r.name);
+    for (const [n, c] of (r.what === 'colour' || r.what === 'lamp' ? r.colours : []).entries()) { if (n && !(await li.locator('input[type=color]').nth(n).count())) await li.getByRole('button', { name: /colour$/i }).last().click(); await li.locator('input[type=color]').nth(n).fill(c); }
+    if (r.what === 'colour') while (await li.locator('input[type=color]').count() > r.colours.length) await li.getByRole('button', { name: `Remove colour ${r.colours.length + 1}` }).click();
+    if (r.what === 'gobo') { await li.getByRole('button', { name: 'Picture' }).click(); await li.getByRole('button', { name: `Pattern ${r.shape}` }).click(); await li.getByLabel('Shakes').setChecked(!!r.shake); }
+    if (await li.getByLabel('Which way').count()) await li.getByLabel('Which way').selectOption(String(r.way ?? 0));
+    if (r.what !== 'gobo' && await li.getByLabel('How fast or strong').count()) await li.getByLabel('How fast or strong').selectOption(String(r.speed ?? 0));
+  };
+  const typed = new Map(), channel = async (c) => {
+    await choice(`What channel ${c.at + 1} does`).selectOption(c.does); await field(`Name of channel ${c.at + 1}`).fill(c.name);
+    if (c.fine !== undefined) await choice(`What channel ${c.fine + 1} does`).selectOption(`fine ${c.at}`);
+    if (!c.ranges.length) return;
+    await sheet.getByRole('button', { name: `Values of channel ${c.at + 1}`, exact: true }).click();
+    const key = JSON.stringify(c.ranges);
+    if (typed.has(key)) await choice('Same as another channel').or(choice('Same values as')).selectOption(String(typed.get(key))); else { typed.set(key, c.at); for (const [i, r] of c.ranges.entries()) await type(r, i); }
+    if (c.name === 'Gobo wheel') { await sheet.getByRole('slider').fill('20'); await sheet.locator('.values > li').nth(3).getByLabel(/^Name of/).focus(); await sheet.locator('.values > li').nth(3).getByRole('button', { name: 'Picture' }).click(); await page.waitForTimeout(200); await shot('45-own-gobos'); }
+    if (c.name === 'Colour wheel') await shot('46-own-colours');
+    await press('Back to the channels');
+  };
+  const once = ['Par 1', 'Derby 1', 'Flash', 'Laser', 'Spot 1'], twice = ['Par 1', 'Derby 1', 'Spot 1'], order = BAR.parts.map((p) => p.name), have = [];
+  for (const [i, name] of once.entries()) { if (i) { await press('Part'); } await field('Name of the part').fill(name); have.push(name); for (const c of BAR.parts.find((p) => p.name === name).channels) await channel(c); if (twice.includes(name)) { await press('Copy part'); have.push(name.replace('1', '2')); } }
+  for (const [i, name] of order.entries()) { await sheet.getByRole('group', { name: 'Part', exact: true }).getByRole('button', { name, exact: true }).click(); while (have.indexOf(name) > i) { await press('Move to the left'); const at_ = have.indexOf(name); have.splice(at_ - 1, 0, ...have.splice(at_, 1)); } }
+  await page.waitForTimeout(200); await shot('47-own-big'); await press('Save device');
+  const kept = JSON.parse(fs.readFileSync(at('user/my-devices.json'), 'utf8')).devices.find((d) => d.name === 'Big bar'); assert.deepEqual(kept.modes, structuredClone(OWN[0].modes.slice(0, 1)), 'typed by hand it is the same as in the library');
+  await button('Next').click(); await place();
+  assert.deepEqual(await page.locator('.list li').allTextContents().then((l) => l.length), 8); await shot('48-lights');
+
+  // The live view shows both bars the same, and the channel view says what the values are
+  const player = dgram.createSocket('udp4'), values = new Uint8Array(512), sending = setInterval(() => player.send(artDmx(values), PORT, '127.0.0.1', () => {}), 40), dmx = () => page.waitForTimeout(200), bars = [0, 71];
+  const set = (o) => { for (const at_ of bars) for (const [c, v] of Object.entries(o)) values[at_ + Number(c) - 1] = v; };
+  const drawn = (name) => page.locator('.lightbox').evaluateAll((all, n) => all.map((g) => (g.querySelectorAll('[data-row]').length === 8 ? [...g.querySelectorAll('[data-row]')].map((e) => [e.style.getPropertyValue('--c'), e.style.getPropertyValue('--l'), e.querySelector('.gobo').dataset.shape, e.querySelector('.gobo').getAttribute('transform'), [...(e.querySelector('.rays')?.children ?? [])].map((r) => r.getAttribute('transform') + r.style.stroke)]) : null)).filter(Boolean), name);
+  const looks = { quiet: { 2: 255, 9: 255, 15: 255, 20: 60, 22: 255, 26: 200, 28: 160, 32: 120, 34: 90, 35: 128, 37: 90, 40: 31, 41: 20, 42: 255, 43: 5, 44: 128, 46: 90, 49: 52, 50: 28, 51: 255, 52: 5 }, flashing: { 7: 120, 31: 200, 33: 90, 41: 150, 43: 40, 50: 220, 52: 180, 40: 240 } };
+  await go('Live'); set(looks.quiet); values[52] = 0; values[53] = 0; values[58] = 0; values.set([255, 7, 200, 12, 0, 1], 60); values.set([200, 255, 90, 0, 0], 66); await dmx(); await page.locator('.status.connected').waitFor();
+  for (const name of ['quiet', 'flashing']) { set(looks[name]); await dmx(); const [a, b] = await drawn(); assert.deepEqual(a, b, `the bar from the library and the one made by hand look the same: ${name}`); if (name === 'quiet') assert.deepEqual([a[0][0], a[0][2], a[6][2], a[3][1] > 0], ['rgb(0 255 0)', 'swirl', 'star', true]); await shot(`49-live-${name}`); }
+  set(looks.quiet); set({ 7: 0, 31: 0, 33: 0 }); await dmx(); await button('Channels').click(); const says = (n) => page.locator('.channel').nth(n - 1).evaluate((e) => [e.querySelector('b').textContent, e.querySelector('small').textContent]);
+  await page.waitForTimeout(1100); set({ 41: 25 }); await dmx(); assert.deepEqual([await says(41), await says(112), await says(62), await says(500)], [['25', 'Gobo 4'], ['25', 'Gobo 4'], ['7', 'Preset 7'], ['0', '']]); assert.equal(await page.locator('.channel.changed').count(), 2); await shot('50-channels');
+  const speed = await page.evaluate(() => new Promise((ok) => { let n = 0; const from = performance.now(), go_ = () => { if (++n === 60) ok(60000 / (performance.now() - from)); else requestAnimationFrame(go_); }; go_(); })); assert.ok(speed > 30, `${speed} pictures a second`);
+  await button('Stage').last().click(); await page.locator('.status.connected').waitFor();
+
+  // A picture of one's own for a pattern
+  fs.writeFileSync(at('arrow.svg'), drawnPattern); fs.writeFileSync(at('notes.txt'), 'no picture'); fs.writeFileSync(at('broken.png'), 'no picture');
+  await go('Stage'); await page.locator('.list button', { hasText: 'Big bar' }).click(); await button('Edit device…').click(); await sheet.getByRole('button', { name: 'Values of channel 41', exact: true }).click(); const third = sheet.locator('.values > li').nth(3); await third.getByRole('button', { name: 'Picture' }).click();
+  for (const n of ['notes.txt', 'broken.png']) { await sheet.locator('input[type=file]').setInputFiles(at(n)); await third.getByText('not a picture that can be used').waitFor(); }
+  await sheet.locator('input[type=file]').setInputFiles(at('arrow.svg')); await third.getByRole('button', { name: 'Your picture 1' }).waitFor(); await page.waitForTimeout(200); await shot('51-own-picture'); await press('Back to the channels'); await press('Save');
+  await go('Live'); set({ 41: 20 }); await dmx(); await dmx(); await page.waitForTimeout(150); assert.deepEqual((await drawn()).map((b) => b[0][2]), ['swirl', 'own0']); await shot('52-live-own-picture'); clearInterval(sending); player.close();
+
+  // Choosing by name in a show
+  await go('Songs'); song('night.mp3', 'Night Bus', 124, 250, 55); await choose(at('night.mp3')); await button('Add songs').click(); await button(/^Night Bus/).click(); await button('Make a show').click(); await page.locator('.part').first().waitFor();
+  await button('House party').click(); await button('Beats').click(); await button('More rows').click(); const line = (await page.locator('.lane').evaluateAll((l) => l.map((x) => x.dataset.track))).find((t) => /^Spot 1.*Big bar.*Gobo wheel/.test(t)); await draw(line, 0, 8);
+  await page.locator('.named').getByRole('button', { name: 'Gobo 3', exact: true }).click(); assert.equal(await row(line).locator('.block').textContent(), 'Gobo 3'); const v3 = Number(await page.getByLabel('Value, 0 to 255').inputValue()); assert.ok(v3 >= 18 && v3 <= 23); { const r = await page.locator('.ruler').boundingBox(), l = await row(line).boundingBox(); await page.mouse.click(l.x + l.width * 0.27, r.y + r.height / 2); } await page.waitForTimeout(300); await shot('53-by-name');
+  await page.locator('.tools').getByRole('button', { name: 'Channels' }).click(); await page.waitForTimeout(200); assert.deepEqual(await says(112), [String(v3), 'Gobo 3']); await shot('54-channels-in-show'); await page.locator('.tools').getByRole('button', { name: 'Front' }).click();
+
+  // Saved, opened on another Mac, and deleted
+  await choose(at('stick')); await save(); const dir = project(at('stick/SoundSwitch')), lights = openedProject(openBase(dir)).lights; assert.deepEqual(lights.map((l) => [l.size, l.parts.length]), [[52, 8], [6, 1], [2, 1], [2, 1], [2, 1], [2, 1], [5, 1], [52, 8]]);
+  const files = all(at('stick')); await quit(); fs.rmSync(at('user'), { recursive: true, force: true }); await launch(); again(); await choose(at('stick')); await button(/^Open location/).click(); await go('Stage'); await page.locator('.list button', { hasText: 'Big bar' }).click(); await panel.getByText('Made by you').waitFor(); await shot('55-light-panel');
+  await button('Back').first().click(); await button('Add a light').click(); await panel.locator('.found button', { hasText: 'Big bar' }).click(); await button('Delete device…').click(); await sheet.getByText('1 light in this project is this device').waitFor(); await shot('56-delete'); await press('Delete');
+  await button('Back').first().click(); await page.locator('.list button', { hasText: 'Big bar' }).click(); await panel.getByText('Not known').waitFor(); await page.locator('.saved', { hasText: /^Saved$/ }).waitFor(); assert.deepEqual(changed(files, all(at('stick'))), [], 'devices of your own change nothing in a project');
 } else {
   const sun = song('sun.mp3', 'Morning Sun', 128, 400, 62), old = song('old.mp3', 'Old Street', 120, 100, 49), harbour = song('harbour.mp3', 'Harbour Lights', 126, 180, 52);
   demoProject(at('stick'), [sun, old, harbour]); demoSong(at('stick/Night Bus.mp3'), { title: 'Night Bus', bpm: 124, first: 250 });
@@ -135,14 +216,14 @@ if (part === 'scratch') {
   const [name] = fs.readdirSync(at('out')); assert.deepEqual(changed(all(at('stick/SoundSwitch')), all(at(`out/${name}/SoundSwitch`))), []);
 
   // Live, with a player that is only pretended
-  const taken = dgram.createSocket('udp4'); await new Promise((ok) => taken.bind(6454, ok));
+  const taken = dgram.createSocket('udp4'); await new Promise((ok) => taken.bind(PORT, ok));
   await go('Live'); await page.getByRole('heading', { name: 'Another program is listening' }).waitFor(); await shot('30-live-busy'); await new Promise((ok) => taken.close(ok)); await button('Try again').click(); await page.getByRole('heading', { name: 'Waiting for the Denon' }).waitFor(); await shot('31-live-waiting');
-  const player = dgram.createSocket('udp4'), values = new Uint8Array(512), send = (u = 0) => new Promise((ok) => player.send(artDmx(values, u), 6454, '127.0.0.1', ok));
+  const player = dgram.createSocket('udp4'), values = new Uint8Array(512), send = (u = 0) => new Promise((ok) => player.send(artDmx(values, u), PORT, '127.0.0.1', ok));
   await send(1); await page.getByRole('heading', { name: 'Data on another universe' }).waitFor(); await shot('32-live-universe');
   values.set([255, 0, 200, 60, 0, 120, 255, 30, 0, 0]); values[99] = 255; values.set([90, 150, 255, 255, 190, 0], 299);
   await send(); await page.locator('.status.connected').waitFor(); await page.waitForTimeout(150); await shot('33-live'); const seen = await page.locator('.stage [data-row="4"]').evaluate((e) => [e.style.getPropertyValue('--c'), Number(e.style.getPropertyValue('--l'))]); assert.deepEqual(seen, ['rgb(0 255 77)', 0.784]);
   await page.locator('.status.lost').waitFor({ timeout: 8000 }); await shot('34-live-lost'); await send(); await page.locator('.status.connected').waitFor(); player.close();
-  await go('Songs'); const free = dgram.createSocket('udp4'); await new Promise((ok, no) => { free.once('error', no); free.bind(6454, ok); }); free.close();
+  await go('Songs'); const free = dgram.createSocket('udp4'); await new Promise((ok, no) => { free.once('error', no); free.bind(PORT, ok); }); free.close();
   await page.locator('.saved', { hasText: /^Saved$/ }).waitFor();
 }
   assert.deepEqual(errors, []);

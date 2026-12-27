@@ -117,3 +117,6 @@ export function madeUpSong(sections, { rate = 11025, bpm = 126, first = 200, lev
   }
   return out;
 }
+
+/** A small picture file as somebody could have drawn it: a black arrow on white, as an SVG. */
+export const drawnPattern = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#fff"/><path d="M150 40L250 160H185V260H115V160H50z"/></svg>';

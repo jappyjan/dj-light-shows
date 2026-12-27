@@ -13,7 +13,7 @@
     "build": "node build.js",
     "start": "node build.js && electron .",
     "test": "node --test --test-timeout=60000 test/*.test.js",
-    "walk": "node build.js && (node test/walk.js scratch & one=$!; node test/walk.js opened; two=$?; wait $one && exit $two)",
+    "walk": "node build.js && (node test/walk.js scratch & one=$!; node test/walk.js devices & three=$!; node test/walk.js opened; two=$?; wait $one && wait $three && exit $two)",
     "package": "node build.js && electron-packager . \"DJ Light Shows\" --platform=darwin --out=out --overwrite --extend-info=info.plist --extra-resource=dist/licenses.txt --ignore='^/(core|library|main|ui|test|tools|out|prototype|node_modules|build.js|info.plist)($|/)' --prune=true && node tools/own-uuid.js out/DJ*/*.app"
   },
   "devDependencies": {
