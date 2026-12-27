@@ -118,7 +118,8 @@ export function freePlaces(stage, lights, all = lights) {
       // The middle of the widest gap that is left. One where the light fits comes before every other.
       const half = widthOf(l) / 2;
       let best = null;
-      const offer = (i, x, free, gap) => { const fits = free >= 2 * half - 1e-9; if (!best || (fits && !best.fits) || (fits === best.fits && gap > best.gap + 1e-9)) best = { i, s: clamp(x / i.w, 0, 1), gap, fits }; };
+      // Where nothing fits, the place furthest from the others counts, so that they do not pile up at one end.
+      const offer = (i, x, free, room) => { const fits = free >= 2 * half - 1e-9, gap = fits ? room : Math.min(i.w, ...taken.get(i.id).map((o) => Math.abs(o.s * i.w - x))); if (!best || (fits && !best.fits) || (fits === best.fits && gap > best.gap + 1e-9)) best = { i, s: clamp(x / i.w, 0, 1), gap, fits }; };
       for (const i of carriers) {
         const on = taken.get(i.id).slice().sort((a, b) => a.s - b.s), last = on.at(-1);
         if (!last) { offer(i, i.w / 2, i.w, i.w); continue; }
@@ -146,6 +147,13 @@ export function spread(stage, lights, item) {
  * A wide light that hangs on a truss gets a free place there. Gives the places of the copies.
  */
 export function copyPlaces(stage, pairs, all) {
+  // Things on a relay box hang all over the stage, so each copy is near its own first one and they do not move as one group.
+  const wired = pairs.filter(([l]) => l.wire);
+  if (wired.length && pairs.length > 1) {
+    const lights = pairs.filter(([l]) => !l.wire), out = lights.length ? copyPlaces(stage, lights, all) : {};
+    for (const pair of wired) Object.assign(out, copyPlaces({ ...stage, places: { ...stage.places, ...out } }, [pair], all));
+    return out;
+  }
   const widest = Math.max(0.34, ...pairs.map(([l]) => widthOf(l))), was = ([l]) => stage.places[l.id], carried = (p) => p.on && ['truss', 'tbar'].includes(stage.items.find((i) => i.id === p.on.item)?.kind);
   if (widest > 0.5 && pairs.every((p) => carried(was(p)))) {
     const free = freePlaces(stage, pairs.map(([, c]) => c), all), wide = new Map(all.map((l) => [String(l.id), widthOf(l)])), put = { ...stage.places };
@@ -160,8 +168,10 @@ export function copyPlaces(stage, pairs, all) {
     return Object.fromEntries(pairs.map((p) => [p[1].id, put[p[1].id]]));
   }
   const there = Object.values(stage.places), step = Math.max(0.5, widest + 0.1);
-  let by = step;
-  while (by < 20 && pairs.some((p) => there.some((o) => Math.hypot(o.x - was(p).x - by, o.y - was(p).y, o.z - was(p).z) < 0.2))) by += step;
+  // Towards the middle for a thing on a relay box that stands at the right, so that it stays on the stage.
+  const way = wired.length && was(wired[0]).x > 2 ? -1 : 1;
+  let by = step * way;
+  while (Math.abs(by) < 20 && pairs.some((p) => there.some((o) => Math.hypot(o.x - was(p).x - by, o.y - was(p).y, o.z - was(p).z) < 0.2))) by += step * way;
   return Object.fromEntries(pairs.map((p) => [p[1].id, { ...was(p), x: tidy(was(p).x + by) }]));
 }
 
@@ -206,6 +216,19 @@ export function moveBy(stage, ids, d, { snap = 0, view = 'front', attach = true 
 /** Changes one item. What hangs on it goes along. */
 export const setItem = (stage, id, more) => settle({ ...stage, items: stage.items.map((i) => { if (i.id !== id) return i; const n = { ...i, ...more }, min = MIN[i.kind] ?? {}; return { ...n, w: tidy(clamp(n.w, min.w ?? 0.1, 40)), h: tidy(clamp(n.h, min.h ?? 0.1, 20)), d: tidy(clamp(n.d, 0.1, 40)), y: Math.max(0, tidy(n.y)), x: tidy(n.x), z: tidy(n.z), turn: tidy(n.turn), lean: tidy(n.lean) }; }) });
 export const setPlace = (stage, id, more) => { const p = { ...stage.places[id], ...more }; return settle({ ...stage, places: { ...stage.places, [id]: p } }); };
+/** Something that became wider than `before` moves along its truss or T-bar, so that it does not stick out. Where another one hangs already, it gets a free place. */
+export function widened(stage, before, after) {
+  const places = { ...stage.places };
+  for (const l of after) {
+    const was = before.find((x) => x.id === l.id), p = places[l.id], on = p?.on && stage.items.find((i) => i.id === p.on.item && ['truss', 'tbar'].includes(i.kind)), half = on && Math.min(0.5, widthOf(l) / 2 / on.w);
+    if (was && on && widthOf(l) > widthOf(was) && (p.on.s < half || p.on.s > 1 - half)) {
+      const inside = (o) => (o.item === on.id ? { ...o, s: tidy(clamp(o.s, half, 1 - half)) } : o), { [l.id]: _, ...others } = places, now = inside(p.on);
+      const free = Object.values(others).some((o) => o.on?.item === on.id && Math.abs(o.on.s - now.s) * on.w < 0.15) && freePlaces({ ...stage, places: others }, [l], after)[l.id].on;
+      places[l.id] = { ...p, on: free ? inside(free) : now };
+    }
+  }
+  return settle({ ...stage, places });
+}
 /** Takes a light off what it is fixed to. It stays where it is. */
 export const detach = (stage, id) => { const p = stage.places[id]; return { ...stage, places: { ...stage.places, [id]: { ...p, ...spot(stage, p), on: null } } }; };
 /** Removes items. Lights that were fixed to them stay where they are. */

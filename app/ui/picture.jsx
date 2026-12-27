@@ -65,15 +65,15 @@ function Ray({ kind, top, fill }) {
   if (kind === 'derby') return <g className="rays" fill={ray}>{ROUND.map((n) => <path key={n} d={top ? 'M-3 4H3L20 280H-20z' : 'M-3 6H3L22 380H-22z'} transform={`rotate(${(n - 3) * 17})`} />)}</g>;
   if (kind === 'thing') return <circle r="42" fill={glow} />;
   if (kind === 'strobe') return <><ellipse rx={top ? 150 : 190} ry={top ? 110 : 130} fill={glow} />{!top && <path d="M-20 6H20L150 330H-150z" fill={ray} />}</>;
-  if (kind === 'ball') return <><circle r="60" fill={glow} opacity=".5" /><g className="rays" fill="currentColor">{SPECKS.map((_, n) => <circle key={n} r="6" />)}</g></>;
+  if (kind === 'ball') return <><circle r="60" fill={glow} opacity=".5" /><g className="rays" fill="currentColor">{SPECKS.map((_, n) => <circle key={n} r={3 + n % 3} />)}</g></>;
   if (kind === 'fan') return <g fill="none" stroke="#bfe3ff" strokeWidth="4" strokeLinecap="round">{[-1, 0, 1].map((n) => <path key={n} d={top ? `M${n * 16} 20q10 16 0 32t0 32` : `M26 ${n * 14 - 6}q16 -9 32 0t32 0`} />)}</g>;
   if (kind === 'other' || kind === 'lamp') return <><ellipse rx="70" ry="70" fill={glow} />{!top && <path d="M-8 6H8L90 330H-90z" fill={ray} />}</>;
   if (top) return <path d={kind === 'mover' ? 'M-5 6H5L40 300H-40z' : 'M-9 6H9L80 240H-80z'} fill={ray} />;
   return <path d={kind === 'bar' ? 'M-46 8H46L140 330H-140z' : kind === 'mover' ? 'M-6 8H6L42 420H-42z' : 'M-9 8H9L100 360H-100z'} fill={ray} />;
 }
 
-/** Where the dots of a mirror ball are: how far around it, and how high. */
-const SPECKS = Array.from({ length: 18 }, (_, i) => [i * 2.4, ((i * 7) % 18) / 17 * 2 - 1]);
+/** Where the dots of a mirror ball are: how far around it, and how far down, since it hangs near the top of the room. */
+const SPECKS = Array.from({ length: 30 }, (_, i) => [i * 2.4, ((i * 7) % 30) / 29]);
 const FAN = [-50, -30, -10, 10, 30, 50], ROUND = [0, 1, 2, 3, 4, 5, 6];
 /** The patterns in a beam, drawn for this app: 100 by 100 around their middle. They are not the exact pictures in a device. */
 const round = (n, go) => Array.from({ length: n }, (_, i) => <g key={i} transform={`rotate(${i * 360 / n})`}>{go(i)}</g>), curl = (turns, r) => Array.from({ length: 49 }, (_, i) => { const a = i / 48 * turns * 2 * Math.PI, d = i / 48 * r; return `${i ? 'L' : 'M'}${(d * Math.cos(a)).toFixed(1)} ${(d * Math.sin(a)).toFixed(1)}`; }).join('');
@@ -130,14 +130,14 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
         el.style.setProperty('--c', `rgb(${rgb.join(' ')})`); el.style.setProperty('--l', now ? on.toFixed(3) : 0); el.style.color = `rgb(${rgb.join(' ')})`;
         const b = beam(top ? { ...place, turn: 0 } : place, s, view), ray = el.querySelector('.beam');
         ray.style.opacity = now ? (on * (kind === 'hazer' ? 0.7 : 0.95)).toFixed(3) : 0;
-        ray.setAttribute('transform', ['uv', 'hazer', 'ball', 'fan', 'thing'].includes(kind) ? '' : `rotate(${b.angle.toFixed(1)}) scale(1 ${b.length.toFixed(2)})`);
+        ray.setAttribute('transform', kind === 'fan' && !top && place.x > 0 ? 'scale(-1 1)' /* to the middle, not out of the picture */ : ['uv', 'hazer', 'ball', 'fan', 'thing'].includes(kind) ? '' : `rotate(${b.angle.toFixed(1)}) scale(1 ${b.length.toFixed(2)})`);
         el.dataset.strobe = flash && calm.matches ? 'on' : ''; el.dataset.wash = s?.wash ? 'on' : '';
         // Beams that turn: those in front are brighter than those behind, so it can be seen which way they go.
         if (kind === 'fan') el.querySelector('.blades').setAttribute('transform', `rotate(${(m?.spin ?? 0).toFixed(1)} 32 29)`);
         const rays = ['laser', 'derby', 'ball'].includes(kind) ? ray.querySelector('.rays').children : [];
         for (let i = 0; i < rays.length; i++) {
           const c = m?.colours?.[i % m.colours.length], a = (m?.spin ?? 0) * Math.PI / 180 + i / rays.length * 2 * Math.PI;
-          if (kind === 'ball') { const [around, high] = SPECKS[i], turn = around + (m?.spin ?? 0) * Math.PI / 180, far = 75 + 85 * Math.sqrt(1 - high * high * 0.8); rays[i].setAttribute('transform', `translate(${(far * Math.sin(turn)).toFixed(1)} ${(top ? far * Math.cos(turn) : 105 * high).toFixed(1)})`); rays[i].style.opacity = top ? 0.8 : (0.45 + 0.45 * Math.cos(turn)).toFixed(2); } else if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn && !calm.matches ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
+          if (kind === 'ball') { const [around, high] = SPECKS[i], turn = around + (m?.spin ?? 0) * Math.PI / 180, far = 70 + 110 * Math.sqrt(1 - (high - 0.4) ** 2 * 1.6); rays[i].setAttribute('transform', `translate(${(far * Math.sin(turn)).toFixed(1)} ${(top ? far * Math.cos(turn) : 210 * high - 15).toFixed(1)})`); rays[i].style.opacity = top ? 0.8 : (0.45 + 0.45 * Math.cos(turn)).toFixed(2); } else if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn && !calm.matches ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
         }
         const gobo = el.querySelector('.gobo'), p0 = s?.pattern && special > 0 ? s.pattern : null, shape = p0 && (p0.image ? `own${images.indexOf(p0.image)}` : GOBOS[p0.shape] ? p0.shape : 'any');
         if (gobo.dataset.shape !== (shape ?? '')) { gobo.dataset.shape = shape ?? ''; if (shape) gobo.firstChild.setAttribute('href', `#${id}gobo-${shape}`); }
