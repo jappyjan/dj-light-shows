@@ -17,7 +17,8 @@ import { newProject } from '../core/project.js';
 import { backups } from '../core/saving.js';
 import { OWN } from '../library/own.js';
 
-const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, PROJECT = '00000000-0000-4000-8000-00000000AAAA', temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dj-mine-'));
+const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, PROJECT = '00000000-0000-4000-8000-00000000AAAA', temps = [], temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-mine-')); temps.push(d); return d; };
+process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 const simple = (n = 1, name = 'Starfall') => { const d = newDevice(id(n), { name, size: 5 }); d.modes[0] = ['brightness', 'red', 'green', 'blue', 'strobe'].reduce((m, does, at) => setDoes(m, at, does), d.modes[0]); return d; };
 const DOT = 'data:image/png;base64,iVBORw0KGgo=';
 
