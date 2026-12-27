@@ -72,7 +72,7 @@ test('a relay box is no device, and neither is a light made by hand', () => {
 test('modes that cannot be written say why', () => {
   const all = allDevices().flatMap((d) => d.modes.map(whyNot));
   assert.ok(all.filter((w) => w === null).length > 5000);
-  for (const w of new Set(all.filter(Boolean))) assert.match(w, /cannot be written$/);
+  for (const w of new Set(all.filter(Boolean))) assert.match(w, /SoundSwitch can(not)? store/);
   for (const [id, size] of [[GIG, 52], [GIG, 30], [CAMEO, 6], ['own/nh-110', 2], ['ofl/wled/wled', 2]]) assert.equal(whyNot(mode(id, size)), null);
   assert.ok(fits(lightFrom(mode(GIG, 30), 3, 'x', 0), mode(GIG, 30)));
 });

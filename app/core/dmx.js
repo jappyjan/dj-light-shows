@@ -28,7 +28,8 @@ const within = (r, v) => { const x = (v - r.from) / Math.max(1, r.to - r.from); 
  *   { level, colour, strobe, pan, tilt, relays, haze, smoke, laser, gobo }   and, where the values are known,
  *   flash    how `strobe` goes: "strobe", "pulse" or "random"
  *   colours  several at once, for a laser or a split colour
- *   cycle    { way, speed } when it goes through colours by itself
+ *   cycle    { way, speed, jump } when it goes through colours by itself, `jump` in steps
+ *   wash     a programme on a laser channel that leaves the laser off, so other lamps are on
  *   pattern  { name, shape, image, shake, scroll }: what is in the beam. `image` is a picture that somebody chose
  *   turn     how fast it turns, from -1 to 1. Below 0 is counterclockwise
  *   text     what cannot be drawn, such as "Preset 3"
@@ -72,7 +73,7 @@ function partOf(values, l, p, means) {
   } else if (dimmer !== null) {
     s.level = dimmer; s.colour = wheel || s.pan !== null ? WHITE : WARM;
   }
-  const paint = (r, v) => { if (r.what === 'colour') { s.colour = rgb(r.colours[0]); if (r.colours.length > 1) s.colours = r.colours.map(rgb); } else s.cycle = { way: r.way ?? 1, speed: fast(r, v) }; };
+  const paint = (r, v) => { if (r.what === 'colour') { s.colour = rgb(r.colours[0]); if (r.colours.length > 1) s.colours = r.colours.map(rgb); } else s.cycle = { way: r.way ?? 1, speed: fast(r, v), ...(/jump|snap/i.test(r.name) ? { jump: true } : {}) }; };
   const turned = wheel && at(wheel), mixesAll = of('red') && of('green') && of('blue');
   if (turned && (known || !mixes.length) && ['colour', 'colours'].includes(turned.what)) paint(turned, raw(wheel));
   if (known) devicePart();
@@ -89,7 +90,7 @@ function partOf(values, l, p, means) {
   function blink(r, v) { if (['strobe', 'pulse', 'random'].includes(r.what)) { s.strobe = fast(r, v); s.flash = r.what; } }
   function devicePart() {
     // Without a brightness or colour channel the lamp is on, and only a wheel or shutter is in front of it.
-    if (!mixes.length && !lamps.length && dimmer === null && wheel && turned?.what !== 'closed') s.level = 1;
+    if (!mixes.length && !lamps.length && dimmer === null && (wheel || of('gobo')) && turned?.what !== 'closed') s.level = 1;
     if (turned?.what === 'closed') s.level = 0;
     for (const { c, r, v } of says) {
       if (r.what === 'gobo') s.pattern = { name: r.name, shape: r.shape ?? 'any', ...(r.image ? { image: r.image } : {}), shake: r.shake ? fast(r, v) : 0, scroll: 0 };
@@ -97,9 +98,10 @@ function partOf(values, l, p, means) {
       if (r.what === 'turn') s.turn = (r.way ?? 1) * fast(r, v);
       if (['hazer', 'smoke'].includes(c.does) && ['none', 'closed', 'stop'].includes(r.what)) s[c.does === 'hazer' ? 'haze' : 'smoke'] = 0;
       if (c.does === 'gobo' && r.what === 'closed') s.level = 0;
-      if (rangesOf(c).some((x) => x.what === 'preset')) { s.colour = WHITE; s.text = r.what === 'preset' && r.name === 'Preset' ? `Preset ${v}` : r.name; }
-      if (['strobe', 'wheel', 'gobo', 'laser'].includes(c.does)) continue;
+      if (rangesOf(c).some((x) => x.what === 'preset')) { s.colour = WHITE; if (r.what !== 'none') s.text = r.what === 'preset' && r.name === 'Preset' ? `Preset ${v}` : r.name; }
+      if (['strobe', 'wheel', 'laser'].includes(c.does)) continue;
       blink(r, v);
+      if (c.does === 'gobo') { if (['colour', 'colours'].includes(r.what)) paint(r, v); continue; }
       // A colour of its own instead of red, green and blue, or a programme that goes through some.
       if (['colour', 'colours'].includes(r.what)) { paint(r, v); s.macro = true; s.level = dimmer ?? 1; } else if (r.what === 'closed' && !mixesAll) s.level = 0;
     }
@@ -110,6 +112,7 @@ function partOf(values, l, p, means) {
     const gates = beams.filter((c) => rangesOf(c)?.some((r) => ['closed', 'colour', 'colours', 'level', 'gobo'].includes(r.what))), rest = beams.filter((c) => !rangesOf(c)?.some((r) => ['strobe', 'turn', 'open', 'stop'].includes(r.what))), lit = (c) => { const r = at(c), v = raw(c); return !r ? (v ? 1 : 0) : ['closed', 'none'].includes(r.what) ? 0 : r.what === 'level' ? within(r, v) : 1; };
     s.laser = gates.length ? Math.min(...gates.map(lit)) * (mixes.length ? s.level : dimmer ?? 1) : Math.max(0, ...rest.map((c) => raw(c) / 255)) * (dimmer ?? 1);
     s.level = s.laser;
+    if (gates.some((c) => at(c)?.laser === false)) { s.laser = 0; s.wash = true; }
     for (const c of beams) { const r = at(c); if (!r) continue; blink(r, raw(c)); if (['colour', 'colours'].includes(r.what)) paint(r, raw(c)); }
   }
 }

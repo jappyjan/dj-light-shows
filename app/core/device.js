@@ -4,7 +4,8 @@
 // A device is { id, maker, name, codes, source, modes: [{ name, size, parts: [{ name, whole, channels: [{ at, fine, does, name, ranges }] }] }] }.
 // `does` is one of DOES in lights.js. `whole` is a part with what counts for all the others, only in devices a person made. A range is
 // { from, to, name, what } and, where it makes sense, `colours` (['#rrggbb'], two for a split colour), `shape` and `shake` for a gobo, `image`
-// for a gobo with a picture of its own, `way` (1 clockwise, -1 the other way) and `speed` (1: faster with higher values, -1: slower).
+// for a gobo with a picture of its own, `way` (1 clockwise, -1 the other way) `speed` (1: faster with higher values, -1: slower), and `laser`
+// false for a programme on a laser channel that leaves the laser off.
 import { DOES, problems } from './lights.js';
 
 /** What a range can be. "colours" and "gobos" go through several by themselves. */
@@ -37,14 +38,14 @@ const SAYS = { SetShutterOpen: 'Open', SetShutterClosed: 'Closed', SetShutterStr
 const WORD = { open: 'Open', closed: 'Closed', strobe: 'Strobe', colour: 'Colour' };
 const hex = (argb) => `#${(argb & 0xffffff).toString(16).padStart(6, '0')}`;
 /** A range of a project in the words of the library. */
-const told = (r) => { const what = KINDS.get(r.kind) ?? (r.argb != null ? 'colour' : 'other'); return { from: r.from, to: r.to, name: SAYS[r.name] ?? r.name, what, ...(r.argb != null && what === 'colour' ? { colours: [hex(r.argb)] } : {}), ...(what === 'strobe' ? { speed: 1 } : {}) }; };
+const told = (r) => { const what = KINDS.get(r.kind) ?? (r.argb != null ? 'colour' : 'other'); return { from: r.from, to: r.to, name: SAYS[r.name] ?? r.name, plain: r.name in SAYS, what, ...(r.argb != null && what === 'colour' ? { colours: [hex(r.argb)] } : {}), ...(what === 'strobe' ? { speed: 1 } : {}) }; };
 
 /** What a project alone says about values, for the picture. `ranges` are those of rangesOf() in picture.js. */
 export const toldBy = (ranges) => Object.fromEntries(Object.entries(ranges).map(([k, r]) => [k, joined(r)]));
 
 /** The ranges of the project, and between them what the library knows. A range without a name gets the one of the library. */
 export function joined(project, device = []) {
-  const mine = project.map(told).map((r) => { const same = device.find((d) => (d.what === r.what || r.what === 'other') && d.from <= (r.from + r.to) / 2 && (r.from + r.to) / 2 <= d.to); return { ...(r.what === 'other' ? same : {}), ...r, ...(same && r.what === 'strobe' && same.speed ? { speed: same.speed } : {}), ...(r.what === 'colour' && same?.colours?.length > 1 && same.colours[0] === r.colours?.[0] ? { colours: same.colours } : {}), what: r.what === 'other' ? same?.what ?? 'other' : r.what, name: r.name || same?.name || WORD[r.what] || 'Something' }; });
+  const mine = project.map(told).map(({ plain, ...r }) => { const same = device.find((d) => (d.what === r.what || r.what === 'other') && d.from <= (r.from + r.to) / 2 && (r.from + r.to) / 2 <= d.to); return { ...(r.what === 'other' ? same : {}), ...r, ...(same && r.what === 'strobe' ? { speed: same.speed } : {}), ...(r.what === 'colour' && same?.colours?.length > 1 && same.colours[0] === r.colours?.[0] ? { colours: same.colours } : {}), what: r.what === 'other' ? same?.what ?? 'other' : r.what, name: (plain && same?.name) || r.name || same?.name || WORD[r.what] || 'Something' }; });
   // SoundSwitch lets a strobe begin at 0. When the device says that 0 is no strobe, it is not one.
   const still = device.find((d) => d.from === 0 && d.to === 0 && d.what === 'open'), first = mine.find((r) => r.from === 0 && r.to > 0 && r.what === 'strobe');
   if (still && first) first.from = 1;
@@ -57,6 +58,7 @@ export function joined(project, device = []) {
   return out.sort((a, b) => a.from - b.from);
 }
 
+const LAMP = ['red', 'green', 'blue', 'white', 'amber', 'uv'];
 const LIT = ['red', 'green', 'blue', 'white', 'amber', 'uv', 'wheel'];
 /** Whether the brightness of this part counts for the others: they have the colours and no brightness of their own. */
 function masters(mode, p) {
@@ -71,9 +73,11 @@ function masters(mode, p) {
  */
 export function meansOf(mode, light, own = () => []) {
   const means = {}, names = {}, at = new Map(mode?.parts.flatMap((p) => p.channels.map((c) => [c.at, c])));
+  // Where the project says that a channel is one lamp and the device knows something else there, the project is right.
+  const lamp = (c) => LAMP.includes(c.does), ofDevice = (c) => { const d = at.get(c.at); return d && lamp(c) && !lamp(d) && d.ranges.some((r) => r.what !== 'lamp') ? null : d?.ranges; };
   for (const p of light.parts) {
     for (const c of p.channels) {
-      const mine = own(p.row, c.at), ranges = joined(mine, at.get(c.at)?.ranges), key = `${p.row}/${c.at}`;
+      const mine = own(p.row, c.at), ranges = joined(mine, ofDevice(c) ?? []), key = `${p.row}/${c.at}`;
       if (!ranges.length) continue;
       names[key] = ranges;
       if (mode || (mine.length && ['wheel', 'strobe'].includes(c.does))) means[key] = ranges;
@@ -98,7 +102,7 @@ export function saysOf(does, value, ranges) {
   if (does === 'relay') return value > 127 ? 'On' : 'Off';
   if (!r) return does === 'other' ? '' : share;
   if (['level', 'lamp'].includes(r.what)) return share;
-  return r.what === 'preset' && r.name === 'Preset' ? `Preset ${value}` : r.speed && r.to > r.from ? `${r.name}, ${Math.round((value - r.from) / (r.to - r.from) * 100)}%` : r.name;
+  return r.what === 'preset' && r.name === 'Preset' ? `Preset ${value}` : r.speed && r.to > r.from ? `${r.name}, ${Math.round((r.speed === -1 ? r.to - value : value - r.from) / (r.to - r.from) * 100)}%` : r.name;
 }
 
 // --- New lights ---------------------------------------------------------------------------------------------------------------
@@ -113,7 +117,7 @@ export function whyNot(mode) {
   const [first] = problems([lightFrom(mode, 3, 'x', 0)]);
   if (!first) return null;
   const text = first.text.replace(/^x: /, '');
-  return /there twice/.test(text) ? `${text.split('. ')[0]} in one part, which cannot be written` : /more than/.test(text) ? `More than ${text.match(/\d+/)[0]} channels beside light and movement in one part, which cannot be written` : text;
+  return /there twice/.test(text) ? `${text.split('. ')[0]} in one part, and SoundSwitch can store it only once` : /more than/.test(text) ? `it has more than ${text.match(/\d+/)[0]} extra channels in one part, and SoundSwitch cannot store more` : text;
 }
 // --- Checking -----------------------------------------------------------------------------------------------------------------
 

@@ -1,6 +1,7 @@
 // What the values of known devices look like: every range at its first and last value.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { saysOf } from '../core/device.js';
 import { deviceOf, explain, lightFrom, shownDevice } from '../core/devices.js';
 import { dmxAt, meaning } from '../core/dmx.js';
 import { hue, moment } from '../core/motion.js';
@@ -76,7 +77,7 @@ test('a colour macro takes the place of red, green and blue', () => {
 });
 test('WLED says which preset it is', () => {
   const w = rig(WLED, 2), see = (v) => w.see({ 1: 128, 2: v }, 'Test');
-  assert.deepEqual([see(0).text, see(1).text, see(250).text, see(251).text, see(255).text], ['No change', 'Preset 1', 'Preset 250', 'Preset 250', 'Preset 250']);
+  assert.deepEqual([see(0).text, see(1).text, see(250).text, see(251).text, see(255).text], [undefined, 'Preset 1', 'Preset 250', 'Preset 250', 'Preset 250']);
   assert.deepEqual(see(7).colour, WHITE); assert.equal(see(7).level.toFixed(2), '0.50');
 });
 test('one part can dim and move all the others', () => {
@@ -99,4 +100,21 @@ test('what is sent does not depend on a device that is only recognised, and unkn
   const k = explain(setup, lights, chosen); assert.equal(k.devices[l.id].own, true); assert.equal(k.devices[60], undefined); assert.ok(!Object.keys(k.means).some((x) => x.startsWith('60/')));
   assert.deepEqual(explain(setup, lights, { [l.id]: { id: null } }).means, {}); assert.deepEqual(explain(setup, lights, { [l.id]: { id: 'not there', mode: 'x' } }).devices, {});
   assert.equal(shownDevice(GIG, l).modes.filter((m) => m.fits).length, 1);
+});
+test('programmes without a laser leave it off, and other lamps are on', () => {
+  const small = rig(GIG, 3), see = (v) => small.see({ 1: v }, 'Test'), at = (name) => deviceOf(GIG).modes[2].parts[0].channels[0].ranges.find((r) => r.name === name).from;
+  for (const name of ['Mix 1', 'Laser only', 'Pars, laser']) assert.ok(see(at(name)).laser > 0, name);
+  for (const name of ['Derbies only', 'Pars only', 'Spots only', 'Pars, derbies, spots']) { const s = see(at(name)); assert.equal(s.laser, 0, name); assert.ok(s.wash && s.level > 0 && s.cycle, name); }
+  assert.equal(see(0).level, 0);
+});
+test('what a project says about a lamp counts, whatever the device has there', () => {
+  const { light: l, is } = from(CAMEO, 6, 3, 'Flat', 0), changed = structuredClone(l); changed.parts[0].channels.at(-1).does = 'white';
+  const see = (x) => { const k = explain(applyLights(emptySetup(P.id, 'x'), [x], P.id), [x], { [x.id]: is }), s = meaning(Uint8Array.of(255, 0, 0, 0, 0, 255), [x], k.means).get(3); return [!!s.cycle, k.devices[3]?.name]; };
+  assert.deepEqual(see(l), [true, 'Flat PAR Can Tri 7x 3W IR']); assert.deepEqual(see(changed), [false, 'Flat PAR Can Tri 7x 3W IR']);
+});
+test('jumping colours have steps, and a speed is told the right way round', () => {
+  const s = { colour: RED, strobe: 0, cycle: { way: 1, speed: 1 } }, all = (x) => new Set(Array.from({ length: 300 }, (_, i) => moment(x, i * 13).colour.join())).size;
+  assert.ok(all(s) > 50); assert.equal(all({ ...s, cycle: { ...s.cycle, jump: true } }), 6);
+  const wheel = bar.k.names[`${bar.part('Spot 1').row}/39`]; assert.deepEqual([190, 221].map((v) => saysOf('wheel', v, wheel)), ['Scroll clockwise, 100%', 'Scroll clockwise, 0%']);
+  assert.equal(saysOf('strobe', 255, bar.k.names[`${bar.part('Par 1').row}/6`]), 'Strobe to sound'); assert.equal(saysOf('strobe', 0, bar.k.names[`${bar.part('Par 1').row}/6`]), 'No strobe');
 });

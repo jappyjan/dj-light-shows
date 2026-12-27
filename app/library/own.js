@@ -27,7 +27,7 @@ const spot = [
 const programmes = c('laser', 'Programme with laser', [
   'Mix 1', 'Mix 2', 'Mix 3', 'Mix 4', 'Pars, derbies, laser, strobes', 'Pars, derbies, laser, spots', 'Pars, derbies, strobes, spots', 'Pars, laser, strobes, spots', 'Derbies, laser, strobes, spots', 'Pars, derbies, laser', 'Pars, derbies, strobes', 'Pars, derbies, spots', 'Pars, laser, strobes', 'Pars, laser, spots', 'Pars, strobes, spots',
   'Pars, derbies', 'Pars, laser', 'Pars, strobes', 'Pars, spots', 'Derbies, laser', 'Derbies, strobes', 'Derbies, spots', 'Laser, strobes', 'Laser, spots', 'Strobes, spots', 'Pars only', 'Derbies only', 'Laser only', 'Strobes only', 'Spots only',
-].reduce((list, name, i, all) => { const from = list.at(-1).to + 1; return [...list, r(from, i === all.length - 1 ? 255 : from + (i === 0 || i > 14 ? 7 : 8), name, 'colours')]; }, [r(0, 5, 'Blackout', 'closed')]));
+].reduce((list, name, i, all) => { const from = list.at(-1).to + 1; return [...list, r(from, i === all.length - 1 ? 255 : from + (i === 0 || i > 14 ? 7 : 8), name, 'colours', /^mix|laser/i.test(name) ? {} : { laser: false })]; }, [r(0, 5, 'Blackout', 'closed')]));
 
 export const OWN = [
   { id: 'own/gigbar-move-ils', maker: 'Chauvet DJ', name: 'GigBAR Move + ILS', codes: [], source: 'own', modes: [
