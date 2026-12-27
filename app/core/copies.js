@@ -20,6 +20,12 @@ export function newNames(lights, name, count) {
   const start = Math.max(0, ...numbers) + 1;
   return Array.from({ length: count }, (_, i) => `${name} ${start + i}`);
 }
+/** A light under another name. Its parts are called "Spot 1 - Light", so they go along. */
+export const renamed = (l, name) => ({ ...l, name, parts: l.parts.map((p) => ({ ...p, name: l.parts.length === 1 ? name : p.name.endsWith(` - ${l.name}`) ? `${p.name.slice(0, -l.name.length)}${name}` : p.name })) });
+/** A copy that begins at row `next`. With several parts, the group of them takes that row and the parts come after it. */
+export function copyLight(l, next, name, address) { const first = l.parts.length > 1 ? next + 1 : next, c = renamed(structuredClone(l), name); return { ...c, id: first, address, parts: c.parts.map((p, i) => ({ ...p, row: first + i })) }; }
+/** The first row that is free after these lights. */
+export const nextRow = (lights, at = 3) => Math.max(at, ...lights.flatMap((l) => l.parts.map((p) => p.row + 1)));
 /** What is wrong with the numbers of new lights: { index: text }. */
 export function clashes(lights, made, size) {
   const out = {};

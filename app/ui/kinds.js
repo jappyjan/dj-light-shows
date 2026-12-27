@@ -21,4 +21,3 @@ export const KINDS = {
 };
 export const channelsOf = (does) => does.map((d, at) => ({ at, does: d, name: named(d, at, does) }));
 export const makeLight = (id, name, address, does) => ({ id, name, address, size: does.length, parts: [{ row: id, name, channels: channelsOf(does) }] });
-export const renamed = (l, name) => ({ ...l, name, parts: l.parts.length === 1 ? [{ ...l.parts[0], name }] : l.parts });

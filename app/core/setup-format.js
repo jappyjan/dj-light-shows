@@ -88,7 +88,7 @@ function cell(io, c, refs, index) {
   const texts = [text(io, c.texts?.[0] ?? ''), text(io, c.texts?.[1] ?? '')];
   io.k('light part number', index);
   for (let i = 2; i < 9; i++) texts.push(text(io, c.texts?.[i] ?? ''));
-  const left = hex(io, 12, c.left ?? `${'00'.repeat(8)}${(number - 1).toString(16).padStart(2, '0')}000000`);
+  const left = hex(io, 12, c.left ?? `${'00'.repeat(8)}${Buffer.from(Uint32Array.of(number - 1).buffer).toString('hex')}`);
   const rest = hex(io, 60, c.rest ?? PLAIN_PART);
   refs[number - 1][1] = io.pos - start;
   self(io, start);

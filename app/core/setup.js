@@ -2,6 +2,7 @@
 // `describe` makes that from a light setup, `applyLights` puts a changed list back. A new project starts from `emptySetup`, an opened
 // one from its own file. Both go through the same functions, and whatever is not touched here stays as it was.
 import { createHash } from 'node:crypto';
+import { deviceOf, KIND } from './devices.js';
 import { DOES, problems } from './lights.js';
 import { VALUES } from './timeline.js';
 
@@ -29,6 +30,8 @@ const doesOf = (a, light) => BY_TYPE.get(a.type) ?? guess(a.name, light);
 /** The venue the app works with: the first that has lights. */
 export const mainVenue = (f) => f.venues.find((v) => v.lights.length) ?? f.venues[0];
 const flat = (tracks) => tracks.flatMap((t) => [t, ...flat(t.tracks ?? [])]);
+/** The row numbers that are used. A group can be without one. */
+const rowsIn = (v) => flat(v.tracks).map((t) => t.row).filter((r) => r !== 0xffffffff);
 const findGroup = (tracks, inside) => flat(tracks).find((t) => t.tracks?.length && t.tracks.every((x) => inside.has(x.row)) && t.tracks.length === inside.size);
 
 /** `parts`: most lights have one. `address` and `at` count from 0. The id of a light is the row of its first part. */
@@ -63,21 +66,27 @@ export function emptySetup(projectId, name) {
 const sameLight = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const shape = (l) => l.parts.map((p) => p.channels.map(({ at, fine, does }) => [at, fine, does]));
 
-/** A copy of the setup `f` in which the lights are those in `want`. Lights that did not change keep every byte. */
-export function applyLights(f, want, projectId) {
+/**
+ * A copy of the setup `f` in which the lights are those in `want`. Lights that did not change keep every byte. `devices` is that of the project
+ * (see location.js). It only counts for lights that are new: which device a light is that was there before changes nothing here.
+ */
+export function applyLights(f, want, projectId, devices = {}) {
   const wrong = problems(want), before = new Map(describe(f).map((l) => [l.id, l]));
   const changed = want.filter((l) => !sameLight(l, before.get(l.id)));
   if (!changed.length && want.length === before.size) return f;
   const mine = wrong.filter((w) => changed.some((l) => l.id === w.light));
   if (mine.length) throw new Error(mine.map((w) => w.text).join('\n'));
+  const first = f;
   f = structuredClone(f);
-  const v = mainVenue(f);
+  const v = mainVenue(f), rows = new Set([...rowsIn(v), ...want.flatMap((l) => l.parts.map((p) => p.row))]);
 
   const gone = [...before.keys()].filter((id) => !want.some((l) => l.id === id));
   for (const id of gone) removeLight(v, before.get(id));
-  for (const l of changed) if (before.has(l.id)) changeLight(f, v, before.get(l.id), l, projectId); else addLight(v, l, projectId);
+  for (const l of changed) if (before.has(l.id)) changeLight(f, v, before.get(l.id), l, projectId); else addLight(v, l, projectId, devices?.[l.id], first, rows);
   // What SoundSwitch works out again whenever it saves: the place of every value in its own list.
   if (gone.length || changed.length) v.values.forEach((x, i) => { x.to = i; });
+  const twice = (list) => new Set(list).size !== list.length;
+  if (twice(rowsIn(v)) || twice(v.devices.map((d) => d.device))) throw new Error('Two lights have the same number inside the project, so nothing was changed. Undo the last step');
   v.profiles = v.profiles.filter((p) => f.venues.some((x) => x.lights.some((l) => l.profile === p.guid)) || !gone.length);
   return f;
 }
@@ -124,17 +133,65 @@ const profileOf = (l, projectId, id, cells) => ({
   modes: [{ cells, extra: null, channels: l.size, name: 'Mode 1' }],
 });
 const kindOf = (list) => ([14, 15, 16].every((t) => list.some((a) => a.type === t)) ? 2 : 1);
+/** The same for a light of the library: 4 more when it moves, 16 for smoke and haze. Seen in a real project. */
+const kindOfAll = (cells) => { const all = cells.flatMap((c) => c.attributes), has = (...types) => all.some((a) => types.includes(a.type)); return has(DOES.smoke) || (!has(1, 14, 15, 16, 87) && all.some((a) => guess(a.name, '') === 'hazer')) ? 16 : kindOf(cells[0].attributes) | (has(3, 4) ? 4 : 0); };
 
-function addLight(v, l, projectId) {
-  if (l.parts.length !== 1) throw new Error(`${l.name}: new lights with several parts are not possible yet`);
-  const list = attributes(l.parts[0].channels), id = Math.max(1000, ...v.profiles.map((p) => p.id)) + 1, unit = Math.max(-1, ...v.devices.map((d) => d.unit)) + 1;
-  const profile = profileOf(l, projectId, id, [{ attributes: list, name: 'Cell 1', flag: 0 }]), number = Math.max(-1, ...v.numbers) + 1, device = v.nextDevice;
-  v.profiles.push(profile);
-  v.lights.push({ cells: [{ name: `Fixture ${unit + 1}` }], profile: profile.guid, flag: 0, mode: 0, address: l.address, profileId: id, kind: kindOf(list), controlGroup: 0 });
-  v.numbers.push(number);
-  v.devices.push({ unit, values: addValues(v, list), device });
-  v.nextDevice = device + 1; v.nextRow = Math.max(v.nextRow, l.id + 1);
-  v.tracks.push({ row: l.id, name: l.name, device, colour: TRACK_COLOURS[l.id % TRACK_COLOURS.length] });
+/** What a device of the library is in SoundSwitch's terms. Only ranges that were seen in real projects are written: open, closed, strobe and wheel colours. */
+function profileFrom({ id: device, mode: called }, l, projectId, id) {
+  const d = deviceOf(device), mode = d?.modes.find((m) => m.name === called);
+  if (!mode || mode.parts.length !== l.parts.length || mode.size !== l.size) return null;
+  const wheels = [], range = (r, name, kind, argb = null) => ({ from: r.from, to: r.to, name, argb, kind }), cells = mode.parts.map((p, i) => ({
+    name: p.name, flag: 0, attributes: attributes(p.channels).map((a, k) => {
+      const { does, ranges } = p.channels[k], of = (what) => ranges.filter((r) => r.what === what);
+      if (does === 'wheel' && of('colour').length) {
+        const list = of('colour').map((r) => range(r, r.name, KIND.colour, (0xff000000 | parseInt(r.colours[0].slice(1), 16)) >>> 0)), same = wheels.find((w) => JSON.stringify(w.ranges) === JSON.stringify(list)) ?? { kind: 1, name: `Wheel ${wheels.length + 1}`, ranges: list };
+        if (!wheels.includes(same)) wheels.push(same);
+        return { ...a, wheel: same.name, shared: 1 };
+      }
+      if (does !== 'strobe' || !ranges.length) return a;
+      // Something has to be open, or the light would stay dark. On a channel that also dims, that is its brightest value.
+      const open = of('open').map((r) => [r.from, r.to]), [dims] = of('level'), top = dims && (dims.speed === -1 ? dims.from : dims.to);
+      if (!open.length && dims) open.push([top, top]);
+      return { ...a, note: 'StrobeValues', ranges: [...open.map(([from, to]) => range({ from, to }, 'SetShutterOpen', KIND.open)), ...of('closed').map((r) => range(r, 'SetShutterClosed', KIND.closed)), ...of('strobe').map((r) => range(r, 'SetShutterStrobe', KIND.strobe))].sort((x, y) => x.from - y.from) };
+    }),
+  }));
+  return { name: d.name, maker: d.maker, number: 0, guid: guidFrom(projectId, 'device', device, called), wheels, id, modes: [{ cells, extra: null, channels: mode.size, name: mode.name }] };
+}
+
+/** `is` can say what it comes from: `from` is a device of the library, `like` a light of `first` that it is a copy of. `rows` are all that are taken. */
+function addLight(v, l, projectId, is = {}, first = null, rows = new Set()) {
+  const next = Math.max(1000, ...v.profiles.map((p) => p.id)) + 1, was = first && is.like !== undefined ? sourceOf(first, is.like) : null, like = was?.light.cells.length === l.parts.length ? was : null;
+  const made = !like && is.from ? profileFrom(is.from, l, projectId, next) : null, old = like?.profile ?? (made && (v.profiles.find((p) => p.guid === made.guid) ?? made)), mode = like?.light.mode ?? 0;
+  const cells = l.parts.map((p, i) => ({ name: `Cell ${i + 1}`, flag: 0, ...old?.modes[mode].cells[i], attributes: attributes(p.channels, old?.modes[mode].cells[i].attributes) }));
+  let profile = old;
+  // Lights of one kind have one description. When something about this one was changed, it gets its own.
+  if (!old || JSON.stringify(cells) !== JSON.stringify(old.modes[mode].cells)) {
+    profile = old ? { ...structuredClone(old), guid: guidFrom(projectId, 'profile', l.id), id: next, number: 0, leftA: undefined, leftC: undefined } : profileOf(l, projectId, next, cells);
+    if (old) profile.modes[mode] = { ...profile.modes[mode], cells, channels: l.size };
+  }
+  if (!v.profiles.some((p) => p.guid === profile.guid) && !(like && profile === old && first.venues.some((x) => x.profiles.some((p) => p.guid === old.guid) && x !== mainVenue(first)))) v.profiles.push(structuredClone(profile));
+
+  let unit = Math.max(-1, ...v.devices.map((d) => d.unit)), device = v.nextDevice;
+  const { flag = 0, kind = made || l.parts.length > 1 ? kindOfAll(cells) : kindOf(cells[0].attributes), controlGroup = 0 } = like?.light ?? {}, colour = TRACK_COLOURS[l.id % TRACK_COLOURS.length];
+  v.lights.push({ cells: cells.map((_, i) => ({ name: `Fixture ${unit + 2 + i}` })), profile: profile.guid, flag, mode, address: l.address, profileId: profile.id, kind, controlGroup });
+  v.numbers.push(Math.max(-1, ...v.numbers) + 1);
+  const tracks = l.parts.map((p, i) => { v.devices.push({ unit: ++unit, values: addValues(v, cells[i].attributes), device }); return { row: p.row, name: l.parts.length > 1 ? p.name : l.name, device: device++, colour }; });
+  v.nextDevice = device;
+  if (tracks.length === 1) v.tracks.push(tracks[0]);
+  else {
+    // The group has a row number of its own, right before its first part.
+    const row = l.id > 1 && !rows.has(l.id - 1) ? l.id - 1 : Math.max(...rows) + 1;
+    rows.add(row);
+    v.tracks.push({ row, name: l.name, label: l.name, tracks, colour });
+  }
+  v.nextRow = Math.max(v.nextRow, ...rowsIn(v).map((row) => row + 1));
+}
+/** A light as it is in the setup, with its description. */
+function sourceOf(f, id) {
+  const v = mainVenue(f), all = flat(v.tracks);
+  if (!all.some((t) => t.row === id && !t.tracks)) return null;
+  const { light } = find(v, { id }), profile = light && f.venues.flatMap((x) => x.profiles).find((p) => p.guid === light.profile);
+  return profile ? { light, profile } : null;
 }
 
 function changeLight(f, v, was, l, projectId) {
