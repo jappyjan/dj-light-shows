@@ -51,7 +51,7 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
   const rows = [everyone, ...lights.flatMap((t) => [t, ...extras.filter((x) => x.row === t.row && (more || blocks.some((b) => b.track === x.id)))]), ...extras.filter((x) => !lights.some((t) => t.row === x.row) && (more || isValue(x) || blocks.some((b) => b.track === x.id)))];
   /** A row that is not below the light it belongs to, so it says whose it is. */
   const alone = (t) => !isLook(t) && t.kind !== 'none' && !lights.some((l) => l.row === t.row);
-  const rowOf = (b) => (b.track === 'main' ? 'all' : b.track), trackOf = (b) => rows.find((t) => t.id === rowOf(b)), picked = blocks.filter((b) => chosen.has(b.id)), first = picked[0], track = (first && trackOf(first)) ?? rows.find((t) => t.id === row) ?? everyone, plain = isLook(track) || track.kind === 'none', label = (t) => (t.extra || (t.of && !isLook(t) && t.kind !== 'none') ? `${t.of}: ${t.name}` : t.name);
+  const rowOf = (b) => (b.track === 'main' ? 'all' : b.track), trackOf = (b) => rows.find((t) => t.id === rowOf(b)), picked = blocks.filter((b) => chosen.has(b.id)), first = picked[0], track = (first && trackOf(first)) ?? rows.find((t) => t.id === row) ?? everyone, plain = isLook(track) || track.kind === 'none', /* Names only where they are the same for every chosen block. */ sameNames = picked.every((b) => b.track === track.id || JSON.stringify(known.names[b.track]) === JSON.stringify(known.names[track.id])), label = (t) => (t.extra || (t.of && !isLook(t) && t.kind !== 'none') ? `${t.of}: ${t.name}` : t.name);
   const setBlocks = (make, merge) => setShow((s) => ({ ...s, blocks: make(s.blocks).map((b) => (b.track === 'main' && b.move !== 'original' ? { ...b, track: 'all' } : b)) }), merge);
 
   /** What a new block in a row is. It takes over what was chosen last. */
@@ -150,7 +150,7 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
       <div className="grid" ref={area} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDrag(null)} style={{ '--beat': `${ppb}px`, '--head': `${HEAD}px`, '--cell': `${ppb * step}px` }}>
         <div className="ruler" onPointerDown={(e) => { const b = beatAt(e); if (b >= start) player.seek(msOf(b)); }}><span className="corner">{part.name}</span><Wave audio={song.mp3 ? player.audio : null} from={msOf(start)} to={msOf(end)} height={34} />{Array.from({ length: bars }, (_, i) => <b key={i} style={{ left: HEAD + i * 4 * ppb + 5 }}>{start / 4 + i + 1}</b>)}</div>
         {rows.map((t) => <div key={t.id} className={`row${t.extra && !alone(t) ? ' sub' : ''}${t.id === row ? ' on' : ''}`}>
-          <button className="row-head" title={label(t)} aria-pressed={t.id === row} onClick={() => { setRow(t.id); setChosen(new Set()); }}>{t.name}{alone(t) && t.of && <small>{t.of}</small>}</button>
+          <button className="row-head" title={label(t)} aria-pressed={t.id === row} onClick={() => { setRow(t.id); setChosen(new Set()); }}>{t.part ?? t.name}{t.part ? <small>{t.whose}</small> : alone(t) && t.of && <small>{t.of}</small>}</button>
           <div className={`lane${effectsFor(t, everyone.moves).includes('move') && isLook(t) ? ' two' : ''}`} data-row={t.id} data-track={label(t)} onPointerDown={(e) => down(e, t)}>
             {picture && isLook(t) && (t.id !== 'all' || from) && <Canvas className="under" height="100%" deps={[picture, start, end, song.bpm, song.first, t.id]} draw={(g, w, h) => paint(g, w, h, msOf(start), msOf(end), (ms) => ({ ...(ms < 0 ? { level: 0 } : lookAt(picture.show, picture.venue, t.id === 'all' ? 'main' : t.id, ms)), kind: t.kind }))} />}
             <span className="cells" style={{ backgroundPositionX: 0 }} />
@@ -162,7 +162,7 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
                 {b.move === 'original' && original && <Recording original={original} venue={from.venue} track={t} block={{ ...b, from: a, to: z, src: { ...b.src, at: b.src.at + a - b.from } }} />}{text && size > 24 && <span>{text}</span>}{!event(t) && <><i data-edge="start" /><i data-edge="end" /></>}</button>;
             })}
           </div></div>)}
-        <div className="over-grid"><i className="playhead" ref={line} /></div>
+        <div className="over-grid" style={{ height: 36 + rows.reduce((n, t) => n + (t.extra && !alone(t) ? 28 : 38), 0) }}><i className="playhead" ref={line} /></div>
         {drag?.kind === 'box' && <i className="marquee" style={{ position: 'fixed', left: area.current.getBoundingClientRect().left + HEAD + (Math.min(drag.at, drag.to) - start) * ppb, width: Math.abs(drag.to - drag.at) * ppb, top: Math.min(drag.y, drag.y2), height: Math.abs(drag.y - drag.y2) }} />}
       </div>
     </div>
@@ -180,7 +180,7 @@ export function Beats({ doc, known, show, setShow, song, part, tracks, rows: lig
           {shown.move === 'strobe' && track.strobes !== false && <Slider label="Strobe speed" value={shown.strobe || 80} min={5} onChange={(strobe) => edit({ strobe }, 'strobe')} />}</>}
         {!picked.length && <div className="fills" role="group" aria-label={`Fill ${part.name}`}><span>Fill {part.name}</span><button onClick={() => pour(1, short)}>Every beat</button><button onClick={() => pour(2, 1)}>Every 2nd</button><button onClick={() => pour(4, 1)}>Every bar</button><button onClick={() => pour(0, 0)}>Whole part</button><button onClick={() => { setBlocks((l) => clear(l, track.id, part.from, part.to)); setChosen(new Set()); }}>Clear</button></div>}
         {track.risky && <p className="soft">Only runs where it has a block.</p>}{track.id === 'all' && lights.some((t) => t.risky) && <p className="soft">Hazers and lasers need their own block.</p>}
-      </> : <Extra {...{ block: first, track, edit, positions: doc.positions, cues, go, ranges: known.names[track.id] }} />}
+      </> : <Extra {...{ block: first, track, edit, positions: doc.positions, cues, go, ranges: sameNames ? known.names[track.id] : null }} />}
     </aside>
     {pat && <Pattern {...{ track, can: can.filter((x) => !['move', 'blink', 'swell'].includes(x)), brush, part, close: () => setPat(false), put: (steps, last16) => { setBlocks((l) => lay(clear(l, track.id, part.from, part.to), pattern(steps, last16, part.from, part.to, newId).map((b) => ({ ...b, track: track.id })))); setPat(false); setChosen(new Set()); } }} />}
   </div>;

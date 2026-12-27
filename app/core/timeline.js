@@ -33,9 +33,9 @@ export function abilities(light, part) {
 /** Everything that gets a row in the timeline, in order. `extra` rows belong to the light with the same `row`. */
 export const tracksOf = (lights) => { const short = (l, p) => p.name.replace(` - ${l.name}`, ''), same = (n) => lights.filter((l) => l.parts.length > 1 && l.parts.some((p) => short(l, p) === n)).length > 1; return lights.flatMap((l) => l.parts.flatMap((p) => {
   // A part goes by its own name, unless another light has one that is called the same.
-  const a = abilities(l, p), name = l.parts.length > 1 ? (same(short(l, p)) ? p.name : short(l, p)) : l.name, common = { light: l.id, row: p.row, of: name, risky: a.risky, dims: false, moves: a.moves };
+  const a = abilities(l, p), name = l.parts.length > 1 ? (same(short(l, p)) ? p.name : short(l, p)) : l.name, twice = l.parts.length > 1 && name === p.name && name !== short(l, p), common = { light: l.id, row: p.row, of: name, risky: a.risky, dims: false, moves: a.moves };
   return [
-    ...(a.control ? [{ ...common, id: String(p.row), name, kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps }] : []),
+    ...(a.control ? [{ ...common, id: String(p.row), name, ...(twice ? { part: short(l, p), whose: l.name } : {}), kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps }] : []),
     ...(a.moves ? [{ ...common, id: `${p.row}/pos`, name: 'Position', kind: 'position', extra: true }, { ...common, id: `${p.row}/shape`, name: 'Movement', kind: 'shape', extra: true }] : []),
     ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', does: c.does, extra: true })),
   ];

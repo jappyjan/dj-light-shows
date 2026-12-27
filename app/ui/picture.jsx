@@ -50,13 +50,13 @@ const heads = (w, d) => { const out = [], n = Math.max(1, Math.floor(w / 48)), m
 function Beam(props) {
   const { kind, fill } = props;
   // Each part has gradients of its own, because they take its colour.
-  return <>{kind !== 'laser' && <defs><linearGradient id={`${fill}b`} x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".85" /><stop offset=".55" stopColor="currentColor" stopOpacity=".28" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></linearGradient><radialGradient id={`${fill}g`}><stop stopColor="currentColor" stopOpacity=".75" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></radialGradient></defs>}<Ray {...props} /></>;
+  return <><defs><linearGradient id={`${fill}b`} x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".85" /><stop offset=".55" stopColor="currentColor" stopOpacity=".28" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></linearGradient><radialGradient id={`${fill}g`}><stop stopColor="currentColor" stopOpacity=".75" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></radialGradient></defs><Ray {...props} /></>;
 }
 function Ray({ kind, top, fill }) {
   const glow = `url(#${fill}g)`, ray = `url(#${fill}b)`;
   if (kind === 'uv') return <ellipse rx={top ? 150 : 210} ry={top ? 110 : 140} fill={glow} />;
   if (kind === 'hazer') return <g fill={glow}><ellipse cx="-60" cy="-60" rx="190" ry="70" /><ellipse cx="70" cy="-110" rx="150" ry="50" /></g>;
-  if (kind === 'laser') return <g className="rays" stroke="currentColor" strokeWidth="2.5">{FAN.map((a) => <path key={a} d="M0 0V430" transform={`rotate(${a})`} />)}</g>;
+  if (kind === 'laser') return <><g className="rays" stroke="currentColor" strokeWidth="2.5">{FAN.map((a) => <path key={a} d="M0 0V430" transform={`rotate(${a})`} />)}</g><path className="wash" d={top ? 'M-9 6H9L80 240H-80z' : 'M-9 8H9L100 360H-100z'} fill={ray} /></>;
   if (kind === 'derby') return <g className="rays" fill={ray}>{ROUND.map((n) => <path key={n} d={top ? 'M-3 4H3L20 280H-20z' : 'M-3 6H3L22 380H-22z'} transform={`rotate(${(n - 3) * 17})`} />)}</g>;
   if (kind === 'switch') return <circle r="34" fill={glow} />;
   if (kind === 'other' || kind === 'lamp') return <><ellipse rx="70" ry="70" fill={glow} />{!top && <path d="M-8 6H8L90 330H-90z" fill={ray} />}</>;
@@ -120,17 +120,17 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
         const b = beam(top ? { ...place, turn: 0 } : place, s, view), ray = el.querySelector('.beam');
         ray.style.opacity = now ? (on * (kind === 'hazer' ? 0.7 : 0.95)).toFixed(3) : 0;
         ray.setAttribute('transform', ['uv', 'hazer', 'switch'].includes(kind) ? '' : `rotate(${b.angle.toFixed(1)}) scale(1 ${b.length.toFixed(2)})`);
-        el.dataset.strobe = flash && calm.matches ? 'on' : '';
+        el.dataset.strobe = flash && calm.matches ? 'on' : ''; el.dataset.wash = s?.wash ? 'on' : '';
         // Beams that turn: those in front are brighter than those behind, so it can be seen which way they go.
         const rays = kind === 'laser' || kind === 'derby' ? ray.querySelector('.rays').children : [];
         for (let i = 0; i < rays.length; i++) {
           const c = m?.colours?.[i % m.colours.length], a = (m?.spin ?? 0) * Math.PI / 180 + i / rays.length * 2 * Math.PI;
-          if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
+          if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn && !calm.matches ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
         }
         const gobo = el.querySelector('.gobo'), p0 = s?.pattern && special > 0 ? s.pattern : null, shape = p0 && (p0.image ? `own${images.indexOf(p0.image)}` : GOBOS[p0.shape] ? p0.shape : 'any');
         if (gobo.dataset.shape !== (shape ?? '')) { gobo.dataset.shape = shape ?? ''; if (shape) gobo.firstChild.setAttribute('href', `#${id}gobo-${shape}`); }
         if (shape) gobo.setAttribute('transform', `translate(${(m.sway * 1.1).toFixed(1)} ${top ? 235 : 300}) scale(1 ${(1 / b.length).toFixed(2)}) rotate(${(m.spin + m.sway).toFixed(1)})`);
-        const says = s?.text && (special > 0 || !s.pattern) ? s.text : '', text = el.querySelector('.says');
+        const says = s?.text && special > 0 ? s.text : '', text = el.querySelector('.light-says');
         if (text.textContent !== says) text.textContent = says;
       }
     }
@@ -166,11 +166,11 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
             <g transform={`scale(${small}) ${flip && !['uv', 'hazer', 'switch', 'laser'].includes(kinds.get(part.row)) ? 'rotate(180)' : ''} translate(-32 ${flip ? -32 : top ? -32 : -52})`}><Fixture kind={kinds.get(part.row)} /></g>
             <path className="strobe" d="M4 -34L-12 -10H-3L-6 12L12 -14H2z" fill="#fff" stroke="#000" />
             <g className="beam" color="inherit"><Beam kind={kinds.get(part.row)} top={top} fill={`${id}${part.row}`} /><g className="gobo" data-shape=""><use x="-46" y="-46" width="92" height="92" /></g></g>
-            <text className="says" y={top ? 26 : flip ? 34 : 18} fontSize={size * 0.86} textAnchor="middle" />
+            <text className="light-says" y={top ? 26 : flip ? 34 : 18} fontSize={size * 0.86} textAnchor="middle" />
             {kinds.get(part.row) !== 'switch' && part.channels.some((c) => c.does === 'relay') && <circle className="relay" cx="14" cy={flip ? 14 : -26} r="5" />}
           </g>)}
         </g>
-        {edit && <rect className="ring" x={-wide / 2 - 8} y={top ? -26 : low - (flip ? 22 : 34)} width={wide + 16} height={top ? 52 : 50} rx="8" vectorEffect="non-scaling-stroke" />}
+        {edit && <rect className="ring" x={-wide / 2 - 8} y={top ? -26 : low - (flip ? 22 : 34)} width={wide + 16} height={top ? 52 : 50} rx="8" transform={top ? `rotate(${p.turn})` : undefined} vectorEffect="non-scaling-stroke" />}
         {names && <text y={(top ? 40 : flip ? 60 + size * 1.15 : 30) + (levels.get(l.id) ?? 0) * size * 1.15} textAnchor="middle" className="stagename">{short(l.name)}</text>}
         {edit?.chosen.has(what) && edit.chosen.size === 1 && <circle className="grip" cx={Math.sin(-(top ? p.turn : (p.lean ?? 0) + (p.hang ? 0 : 180)) * Math.PI / 180) * 90} cy={Math.cos((top ? p.turn : (p.lean ?? 0) + (p.hang ? 0 : 180)) * Math.PI / 180) * 90} r={8 / k} vectorEffect="non-scaling-stroke" data-grip="turn" onPointerDown={(e) => edit.pull(e, l, 'turn', view)}><title>Turn</title></circle>}
       </g>;

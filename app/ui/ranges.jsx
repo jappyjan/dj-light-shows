@@ -8,6 +8,6 @@ export const Mark = ({ r }) => (r.what === 'gobo' ? <GoboIcon shape={r.shape} im
 /** Choosing a value by its name. Where a range has different speeds, a slider goes through them. */
 export function Named({ ranges, value, onChange }) {
   const now = ranges.find((r) => r.from <= value && value <= r.to), slides = now && now.to > now.from && (now.speed || now.what === 'preset');
-  return <><div className="named" role="group" aria-label="What it does">{ranges.map((r) => <button key={r.from} aria-pressed={r === now} title={`${r.from} to ${r.to}`} onClick={() => onChange(valueFor(r))}><Mark r={r} /><span>{r.name}</span></button>)}</div>
+  return <><div className="named" role="group" aria-label="What it does">{ranges.map((r) => <button key={r.from} aria-pressed={r === now} title={`${r.from} to ${r.to}`} onClick={() => onChange(valueFor(r))}><Mark r={r} /><span>{r.name.replace(/(counter)(clockwise)/i, '$1\u00ad$2')}</span></button>)}</div>
     {slides && <Slider label={now.what === 'preset' ? 'Number' : /strobe|pulse|random|turn|gobo|colour/.test(now.what) ? 'Speed' : now.name} min={now.from} max={now.to} step={1} value={value} text={now.what === 'preset' ? String(value) : `${Math.round((now.speed === -1 ? now.to - value : value - now.from) / (now.to - now.from) * 100)}%`} onChange={(v) => onChange(v, 'value')} />}</>;
 }
