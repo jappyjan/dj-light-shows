@@ -37,7 +37,7 @@ export const tracksOf = (lights) => { const short = (l, p) => p.name.replace(` -
   return [
     ...(a.control ? [{ ...common, id: String(p.row), name, ...(twice ? { part: short(l, p), whose: l.name } : {}), kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps }] : []),
     ...(a.moves ? [{ ...common, id: `${p.row}/pos`, name: 'Position', kind: 'position', extra: true }, { ...common, id: `${p.row}/shape`, name: 'Movement', kind: 'shape', extra: true }] : []),
-    ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', does: c.does, extra: true })),
+    ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', ...(c.does === 'relay' ? { of: l.name } : {}), does: c.does, extra: true })),
   ];
 })); };
 /** The rows above the lights. `main`: a show from SoundSwitch, where lights follow one row. `cues`: the project has saved switches. */

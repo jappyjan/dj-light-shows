@@ -26,7 +26,7 @@ const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), hi
 /** Every relay channel there is: [{ key, light, part, channel }]. */
 export const relaysOf = (lights) => lights.flatMap((light) => light.parts.flatMap((part) => part.channels.filter((c) => c.does === 'relay').map((channel) => ({ key: `${part.row}/${channel.at}`, light, part, channel }))));
 /** Whether something is connected, so that it is drawn and has a name. Without an entry nobody said anything yet, and "none" is an empty channel. */
-export const isWired = (w) => !!w && w.kind in WIRES;
+export const isWired = (w) => !!w && Object.hasOwn(WIRES, w.kind);
 export const wireName = (w, channel) => w.name?.trim() || channel || WIRES[w.kind].name;
 /** The connected things as something that can have a place on a stage like a light. They have no channels of their own. */
 export const thingsOf = (lights, wired = {}) => (wired && Object.keys(wired).length ? relaysOf(lights) : []).filter((r) => isWired(wired[r.key])).map(({ key, light, channel }) => {
@@ -42,6 +42,8 @@ export function wireLevel(w, value, ranges) {
   const share = (x) => (r.speed === -1 ? 1 - x : x), x = off ? 0 : dimmable(w, ranges) ? (r?.what === 'level' ? share((value - r.from) / Math.max(1, r.to - r.from)) : value / 255) : on || value > 127 ? 1 : 0;
   return w.low ? 1 - x : x;
 }
+/** From which value a channel that is only switched is on, or null when that is not one simple border. */
+export function wireFrom(w, ranges) { const on = Array.from({ length: 256 }, (_, v) => wireLevel({ ...w, low: false, dims: false }, v, ranges)), from = on.indexOf(1); return from > 0 && !on.includes(0, from) ? from : null; }
 /** The value for a brightness from 0 to 1, for a channel that dims. */
 export function wireValue(w, level, ranges) {
   const r = ranges?.find((x) => x.what === 'level'), x = w.low ? 1 - level : level;
@@ -63,7 +65,7 @@ export const namedTracks = (tracks, wired = {}, means = {}) => tracks.map((t) =>
 /** What is on a channel after somebody chose what it is. It gets a name, unless it has one that somebody typed. */
 export function setKind(wired, key, kind) {
   const was = wired?.[key];
-  if (!(kind in WIRES)) return { ...was, kind: 'none' };
+  if (!Object.hasOwn(WIRES, kind)) return { ...was, kind: 'none' };
   const own = was?.name?.trim() && !Object.values(WIRES).some((k) => was.name === k.name || (was.name.startsWith(`${k.name} `) && /^\d+$/.test(was.name.slice(k.name.length + 1)))), others = Object.entries(wired ?? {}).filter(([k, w]) => k !== key && isWired(w)).map(([, w]) => ({ name: w.name ?? '' }));
   const { colour, ...rest } = was ?? {};
   return { ...rest, ...(colour && WIRES[kind].colour ? { colour } : {}), kind, name: own ? was.name : newNames(others, WIRES[kind].name, 1)[0], ...(was?.count ? { count: Math.min(was.count, WIRES[kind].most) } : {}) };
@@ -92,6 +94,6 @@ export function dropChannel(doc, id, at) {
 }
 /** What came from a file, with only what this app knows in it. */
 export const checkedWired = (wired) => Object.fromEntries(Object.entries(wired && typeof wired === 'object' ? wired : {}).filter(([k, w]) => /^\d+\/\d+$/.test(k) && w && typeof w === 'object').map(([k, w]) => [k, {
-  kind: w.kind === 'none' || w.kind in WIRES ? w.kind : 'other', ...(typeof w.name === 'string' ? { name: w.name.slice(0, 80) } : {}), ...(/^#[0-9a-f]{6}$/i.test(w.colour) ? { colour: w.colour } : {}),
+  kind: w.kind === 'none' || Object.hasOwn(WIRES, w.kind) ? w.kind : 'other', ...(typeof w.name === 'string' ? { name: w.name.slice(0, 80) } : {}), ...(/^#[0-9a-f]{6}$/i.test(w.colour) ? { colour: w.colour } : {}),
   ...(Number.isInteger(w.count) && w.count > 0 ? { count: Math.min(w.count, 12) } : {}), ...(SIZES.some(([s]) => s === w.size) ? { size: w.size } : {}), ...(typeof w.dims === 'boolean' ? { dims: w.dims } : {}), ...(w.low === true ? { low: true } : {}),
 }]));

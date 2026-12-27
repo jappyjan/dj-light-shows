@@ -1,5 +1,6 @@
 // Devices from the library and those a person made: looking for one, and saying which one a light is.
 import { useEffect, useRef, useState } from 'react';
+import { onStage } from '../core/stage.js';
 import { api } from './api.js';
 import { MakeDevice } from './making.jsx';
 import { count, Icon, Sheet } from './parts.jsx';
@@ -42,7 +43,7 @@ export function Device({ light, known, chosen, set, say }) {
     <span className="soft">Device</span>
     {is ? <><b>{[is.maker, is.name].filter(Boolean).join(' ')}</b><small>{is.mode}. {is.mine ? 'Made by you' : `From: ${is.source}`}</small></> : <b>Not known</b>}
     <div className="buttons"><button onClick={() => setOpen(true)}>{is ? 'Change…' : 'Choose…'}</button>{is?.mine && <button onClick={() => change(is.id)}>Edit device…</button>}{is && <button onClick={() => set({ id: null })}>Not this device</button>}{chosen && 'id' in chosen && <button onClick={() => set(null)}>Let the app find it</button>}</div>
-    {!is && <p className="soft">With a device, the picture shows its colours and patterns.</p>}
+    {!is && <p className="soft">{onStage([light]).length ? 'With a device, the picture shows its colours and patterns.' : 'A relay box does not need one.'}</p>}
     {open && <Sheet title={device ? `${device.maker} ${device.name}`.trim() : 'Which device is it?'} close={close}>
       {device ? <><p>Which mode?</p><div className="modes">{fits.map((m) => <button key={m.name} onClick={() => use(device, m)}><b>{m.name}</b>{m.name !== count(m.size, 'channel') && <span>{count(m.size, 'channel')}</span>}</button>)}</div><div className="foot"><button onClick={() => setDevice(null)}>Back</button></div></>
         : <><p className="soft">Only devices with a mode of {count(light.size, 'channel')} that fits this light. Your project stays as it is.</p><DeviceSearch typed={typed} light={light} maker={known.makers[light.id]} put={take} none={<p>Nothing found that fits. The light works without a device too, or you make one.</p>} /><div className="foot"><button onClick={() => setMake({ start: { light } })}>Make your own device…</button><span className="grow" /><button onClick={close}>Cancel</button></div></>}

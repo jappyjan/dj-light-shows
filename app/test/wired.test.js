@@ -13,9 +13,10 @@ import { starts } from '../core/looks.js';
 import { pictureOf, rangesOf } from '../core/picture.js';
 import { exportTo, newProject, previewShow } from '../core/project.js';
 import { backups } from '../core/saving.js';
-import { copyPlaces, defaultStage, moveBy, onStage, setPlace, widthOf } from '../core/stage.js';
+import { readSetup, writeSetup } from '../core/setup-format.js';
+import { copyPlaces, defaultStage, freePlaces, moveBy, onStage, setPlace, widened, widthOf } from '../core/stage.js';
 import { checkBlocks, tracksOf } from '../core/timeline.js';
-import { checkedWired, copyWired, dimmable, dropChannel, fitWired, namedTracks, setKind, wireLevel, wireSays, wireValue, WIRES } from '../core/wired.js';
+import { checkedWired, copyWired, dimmable, dropChannel, fitWired, namedTracks, setKind, wireLevel, wireFrom, wireSays, wireValue, WIRES } from '../core/wired.js';
 import { demoLights, light, partyBar } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-wired-'));
@@ -28,10 +29,17 @@ const song = { guid: '11111111-1111-4111-8111-111111111111', title: 'Try', artis
 test('a relay box is not on the stage, what is connected to it is, each in its own place', () => {
   const things = onStage(lights, wired); assert.ok(!things.some((l) => l.id === 6)); assert.deepEqual(things.filter((l) => l.wire).map((l) => [l.id, l.name, l.parts.length]), [['6/0', 'Bar lamp left', 3], ['6/1', 'Exit lamp', 1], ['6/2', 'Stage fan', 1]]);
   assert.ok(widthOf(things.find((l) => l.id === '6/0')) > 1); const s = defaultStage(things); assert.equal(Object.keys(s.places).length, things.length); assert.ok(s.places['6/1'].on, 'a lamp hangs'); assert.equal(s.places['6/2'].y, 0, 'a fan stands');
+  const more = onStage(lights, { ...wired, '6/1': { ...wired['6/1'], count: 12, size: 1.5 } }), row = more.find((l) => l.id === '6/1'), grown = widened(s, things, more).places; assert.ok(grown['6/1'].x - widthOf(row) / 2 > -4.01 && grown['6/1'].x + widthOf(row) / 2 < 4.01, 'twelve large lamps stay on the truss'); assert.deepEqual(grown['6/2'], s.places['6/2']);
   const moved = moveBy(s, ['light 6/1'], { x: 1, y: -1 }, { attach: false }); assert.notDeepEqual(moved.places['6/1'], s.places['6/1']); assert.deepEqual(moved.places['6/0'], s.places['6/0']);
   assert.deepEqual(onStage([box], {}), []); assert.equal(onStage([partyBar()], wired).length, 1);
   // Relays inside a device with other parts: the rest is drawn as it was.
   const mixed = { ...partyBar(), parts: [...partyBar().parts, { row: 60, name: 'Plug - Party bar', channels: [{ at: 11, does: 'relay', name: 'Plug' }] }] }; assert.equal(widthOf(mixed), widthOf(partyBar())); assert.deepEqual(onStage([mixed], { '60/11': { kind: 'ball' } }).map((l) => [l.id, l.name]), [[40, 'Party bar'], ['60/11', 'Plug']]);
+  // Far more than there is room for: they overlap, but none is on top of another one.
+  const boxes = [0, 1, 2].map((n) => ({ ...box, id: 50 + n, parts: [{ ...box.parts[0], row: 50 + n }] })), full = Object.fromEntries(boxes.flatMap((b) => [0, 1, 2, 3].map((at) => [`${b.id}/${at}`, { kind: 'lamp', count: 3 }]))), spots = Object.values(defaultStage(onStage(boxes, full)).places).map((p) => p.x).sort((a, b) => a - b);
+  // The same when they come one by one, and each is a single lamp first.
+  let room = defaultStage([]), now = {}; for (const [k, w] of Object.entries(full)) { const one = { ...now, [k]: { kind: 'lamp' } }, few = onStage(boxes, one); room = { ...room, places: { ...room.places, ...freePlaces(room, few.filter((l) => l.id === k), few) } }; now = { ...now, [k]: w }; room = widened(room, few, onStage(boxes, now)); }
+  const slow = Object.values(room.places).map((p) => p.x).sort((a, b) => a - b); assert.ok(slow.every((x, i) => !i || x - slow[i - 1] > 0.1), slow.join());
+  assert.equal(spots.length, 12); assert.ok(spots.every((x, i) => !i || x - spots[i - 1] > 0.15), spots.join());
 });
 
 test('on above 127, dimmed by the value, or what the device says about its values', () => {
@@ -44,6 +52,7 @@ test('on above 127, dimmed by the value, or what the device says about its value
   assert.deepEqual([5, 20, 200].map((v) => wireSays({ kind: 'lamp' }, v, switched)), ['Off', 'On', 'On']); assert.ok(dimmable({ kind: 'lamp' }, strong)); assert.ok(!dimmable({ kind: 'lamp' }, switched)); assert.ok(!dimmable({ kind: 'lamp', dims: false }, strong)); assert.ok(!dimmable({ kind: 'smoke', dims: true }, strong), 'a smoke machine is not dimmed');
   for (const [w, r] of [[{ kind: 'lamp', dims: true }], [{ kind: 'lamp', dims: true, low: true }], [{ kind: 'lamp' }, strong]]) for (const x of [0, 0.25, 0.5, 1]) assert.ok(Math.abs(wireLevel(w, wireValue(w, x, r), r) - x) < 0.01);
   for (const kind of Object.keys(WIRES)) { const s = meaning(new Uint8Array(512).fill(255), lights, {}, { '6/0': { kind } }).get('6/0'); assert.equal(Math.max(s.level, s.smoke, s.laser), 1, kind); }
+  assert.equal(wireFrom({ kind: 'lamp' }), 128); assert.equal(wireFrom({ kind: 'lamp', low: true }, [{ from: 0, to: 9, what: 'other', name: 'Off' }, { from: 10, to: 255, what: 'other', name: 'On' }]), 10); assert.equal(wireFrom({ kind: 'lamp' }, [{ from: 0, to: 9, what: 'other', name: 'On' }]), null);
 });
 
 test('names of what is connected are in the rows, the channels and the question before saving', () => {
@@ -75,11 +84,27 @@ test('saved, opened and changed without a byte in SoundSwitch’s files', () => 
 test('copied, taken away, undone, and in step with the channels', () => {
   const doc = { ...newProject('Try', 'try'), lights, wired, stages: [defaultStage(onStage(lights, wired))], shows: [{ id: 'a', song: null, blocks: [{ id: '1', track: '6/0', from: 0, to: 1, move: 'on' }, { id: '2', track: '6/2', from: 0, to: 1, move: 'on' }] }] }, copy = copyLight(box, 20, 'Relay box 2', 300), c = copyWired(wired, [[box, copy]]);
   assert.deepEqual(c.keys, [['6/0', '20/0'], ['6/1', '20/1'], ['6/2', '20/2'], ['6/3', '20/3']]); assert.equal(c.wired['20/0'].name, 'Bar lamp left 2'); assert.deepEqual(c.wired['6/0'], wired['6/0']);
-  const all = onStage([...lights, copy], c.wired), of = (id) => all.find((l) => l.id === id), put = copyPlaces(doc.stages[0], [[of('6/1'), of('20/1')]], all); assert.ok(put['20/1'].x > doc.stages[0].places['6/1'].x);
+  const all = onStage([...lights, copy], c.wired), of = (id) => all.find((l) => l.id === id), put = copyPlaces(doc.stages[0], [[of('6/1'), of('20/1')]], all); assert.notEqual(put['20/1'].x, doc.stages[0].places['6/1'].x);
+  const every = copyPlaces(doc.stages[0], c.keys.filter(([k]) => of(k)).map(([a, b]) => [of(a), of(b)]), all); assert.ok(Object.keys(every).length > 1); for (const [k, p] of Object.entries(every)) assert.ok(Math.abs(p.x) <= 4, `${k} stays on the stage`);
   const less = follow({ ...doc, lights: lights.filter((l) => l !== box) }, doc, null); assert.deepEqual(less.doc.wired, {}); assert.equal(less.lost, 2); assert.ok(!Object.keys(less.doc.stages[0].places).some((k) => k.includes('/'))); assert.equal(follow(doc, less.doc, null).doc, doc, 'undo gives the very same project');
   const off = follow({ ...doc, wired: { ...wired, '6/0': { kind: 'none' } } }, doc, null).doc; assert.ok(!('6/0' in off.stages[0].places)); assert.equal(off.shows, doc.shows, 'its blocks stay');
   // One channel less: the others keep what is theirs.
   const placed = { ...doc, stages: [setPlace(doc.stages[0], '6/2', { x: 1.5 })] }, r = follow(dropChannel(placed, 6, 0), placed, null); assert.deepEqual(Object.keys(r.doc.wired), ['6/0', '6/1', '6/2']); assert.equal(r.doc.wired['6/1'].name, 'Stage fan'); assert.equal(r.doc.stages[0].places['6/1'].x, 1.5); assert.deepEqual(r.doc.shows[0].blocks.map((b) => b.track), ['6/1']); assert.equal(r.lost, 1);
   assert.equal(fitWired(wired, lights), wired);
   let w = setKind({}, '6/0', 'lamp'); w = { '6/0': w }; assert.equal(setKind(w, '6/1', 'lamp').name, 'Lamp 2'); assert.equal(setKind(w, '6/0', 'fan').name, 'Fan'); assert.equal(setKind({ '6/0': { kind: 'lamp', name: 'Mine' } }, '6/0', 'fan').name, 'Mine');
+});
+
+test('what somebody said about a channel stays when another program changed the lights', () => {
+  const stick = path.join(work, 'outside'), power = { ...box, name: 'Power strip', parts: box.parts.map((p) => ({ ...p, name: 'Power strip', channels: p.channels.map((c, i) => ({ ...c, name: ['Plug', 'Stage fan', 'Spare', 'Laser'][i] })) })) };
+  exportTo({ ...newProject('Out', 'out'), lights: [power, { ...light(20, 'Power strip 2', 300, ['relay', 'relay']), parts: [{ row: 20, name: 'Power strip 2', channels: [{ at: 0, does: 'relay', name: 'A' }, { at: 1, does: 'relay', name: 'B' }] }] }], nextId: 30 }, stick);
+  const up = path.join(stick, 'SoundSwitch'), dir = path.join(up, fs.readdirSync(up).find((n) => n.endsWith('.ssproj'))), venues = path.join(dir, 'SoundSwitchVenues.bin'), store = (key) => backups(path.join(work, 'backups', key), stick), save = (o, doc) => savePlace({ doc, dir, location: stick, seen: o.seen, originalFile: () => null, store }), does = (o) => o.doc.lights.map((l) => l.parts[0].channels.map((c) => c.does).join());
+  fs.rmSync(path.join(up, 'Out.djlights'), { recursive: true, force: true });
+  let o = openPlace(dir, stick); assert.deepEqual(does(o), ['other,hazer,other,laser', 'other,other'], 'only guessed');
+  // Saying what the channels are is kept, and is nothing for SoundSwitch's file.
+  const relays = (l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, channels: p.channels.map((c) => ({ ...c, does: 'relay' })) })) }), before = fs.readFileSync(venues);
+  save(o, { ...o.doc, lights: o.doc.lights.map(relays) }); assert.ok(fs.readFileSync(venues).equals(before)); o = openPlace(dir, stick); assert.deepEqual(does(o), ['relay,relay,relay,relay', 'relay,relay']);
+  save(o, follow({ ...o.doc, wired, stages: [defaultStage(onStage(o.doc.lights, wired))] }, o.doc, o.doc).doc); assert.ok(fs.readFileSync(venues).equals(before));
+  const f = readSetup(before); f.venues[0].name = 'Changed elsewhere'; f.venues[0].profiles.find((p) => p.modes[0].channels === 2).modes[0].cells[0].attributes[1].name = 'Laser'; fs.writeFileSync(venues, writeSetup(f));
+  o = openPlace(dir, stick); assert.match(o.notes[0], /changed outside/); assert.deepEqual(does(o), ['relay,relay,relay,relay', 'relay,laser'], 'one with another name now is guessed again'); assert.deepEqual(o.doc.wired, wired); assert.equal(o.doc.stages[0].places['6/0'].on.item, 'truss');
+  assert.deepEqual(checkedWired({ '1/0': { kind: 'toString' } }), { '1/0': { kind: 'other' } });
 });
