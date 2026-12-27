@@ -64,7 +64,8 @@ export function emptySetup(projectId, name) {
   };
 }
 
-const sameLight = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** What a channel with only a general number does is no more than a guess from its name (see guess), so it is nothing that could be written. */
+const sameLight = (a, b) => { const said = (l) => JSON.stringify(l, (k, v) => (k === 'does' && !DOES[v] ? 'general' : v)); return said(a) === said(b); };
 const shape = (l) => l.parts.map((p) => p.channels.map(({ at, fine, does }) => [at, fine, does]));
 
 /**

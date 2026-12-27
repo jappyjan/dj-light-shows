@@ -10,12 +10,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projectsIn } from '../../poc/src/project.js';
 import { madeFor } from './devices.js';
+import { DOES } from './lights.js';
 import { safeName } from './mp3.js';
 import { buildFiles, inside, openBase, openedProject, projectId, SETUP, slashes, SONGS, withPositions } from './project.js';
 import { hashOf, SaveError } from './saving.js';
-import { describePositions, guidFrom } from './setup.js';
+import { describe, describePositions, guidFrom } from './setup.js';
 import { fitStages, onStage } from './stage.js';
-import { checkedWired, fitWired } from './wired.js';
+import { checkedWired, fitWired, isWired } from './wired.js';
 
 export const FORMAT = 1;
 const ID = /^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/;
@@ -85,6 +86,12 @@ function checked(doc, location) {
   return { ...doc, songs, ...(doc.devices ? { devices } : {}), ...(doc.wired ? { wired: checkedWired(doc.wired) } : {}), shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))) };
 }
 
+/** The lights as they are in the project. What a channel does that SoundSwitch has no number for is a guess there, so what somebody said about it in this app stays. */
+function withSaid(fresh, ours, wired) {
+  const known = new Map((Array.isArray(ours) ? ours : []).flatMap((l) => (l?.parts ?? []).flatMap((p) => (p?.channels ?? []).map((c) => [`${p.row}/${c.at}`, c]))));
+  const does = (key, c) => { const was = known.get(key); return DOES[c.does] ? c.does : isWired(wired?.[key]) ? 'relay' : was?.name === c.name && was.does in DOES && !DOES[was.does] ? was.does : c.does; };
+  return fresh.map((l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, channels: p.channels.map((c) => ({ ...c, does: does(`${p.row}/${c.at}`, c) })) })) }));
+}
 /** The positions of the project, and after them those that were made in this app. */
 const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !fresh.some((x) => x.id === p.id))];
 
@@ -99,7 +106,8 @@ export function openPlace(dir, location, { before = null, old = null } = {}) {
   if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], back: [], base: dir, name: base.name } : fresh, base, location, seen, key, notes, folder };
   const doc = { ...fresh, ...checked(own.doc, location), version: 2, base: dir, name: base.name, removed: [], back: [] };
   if (own.files?.[SETUP] !== seen[SETUP]) {
-    Object.assign(doc, { lights: fresh.lights, ...(doc.devices ? { devices: Object.fromEntries(Object.entries(doc.devices).filter(([id]) => fresh.lights.some((l) => String(l.id) === id))) } : {}), ...(doc.wired ? { wired: fitWired(doc.wired, fresh.lights) } : {}), nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
+    const lights = withSaid(fresh.lights, own.doc.lights, doc.wired);
+    Object.assign(doc, { lights, ...(doc.devices ? { devices: Object.fromEntries(Object.entries(doc.devices).filter(([id]) => fresh.lights.some((l) => String(l.id) === id))) } : {}), ...(doc.wired ? { wired: fitWired(doc.wired, fresh.lights) } : {}), nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
     notes.push('The lights were changed outside this app. You see them as they are in the project');
   }
   // What was saved by an earlier version can have a place for a relay box, which is not drawn any more.
@@ -125,8 +133,10 @@ function ownFiles(doc, base, id, folder, hashes, mp3s, location, originalFile) {
   for (const s of doc.shows) if (s.from) files[path.join(dir, 'originals', `${s.from.hash}.ssfile`)] = originalFile(s.from);
   return files;
 }
+/** What the channels are used for. SoundSwitch's files only have a guess about some of them. */
+const uses = (lights) => JSON.stringify(lights.map((l) => l.parts.map((p) => p.channels.map((c) => c.does))));
 /** Whether there is anything that SoundSwitch's own files do not say. */
-const plain = (doc, setup) => !Object.keys(doc.devices ?? {}).length && !Object.keys(doc.wired ?? {}).length && !doc.shows.length && !doc.songs.length && !doc.stages?.length && (!setup || !doc.positions || describePositions(setup).every((p) => doc.positions.some((x) => x.id === p.id)));
+const plain = (doc, setup) => !Object.keys(doc.devices ?? {}).length && !Object.keys(doc.wired ?? {}).length && !doc.shows.length && !doc.songs.length && !doc.stages?.length && (!setup || uses(describe(setup)) === uses(doc.lights)) && (!setup || !doc.positions || describePositions(setup).every((p) => doc.positions.some((x) => x.id === p.id)));
 
 /** The projects in a folder that have this ID. A copy made in the Finder has the same one. */
 const withId = (folder, id) => projectsIn(folder).filter((d) => { try { return projectId(fs.readFileSync(path.join(d, '.ssproj'), 'utf8')) === id; } catch { return false; } });
