@@ -10,12 +10,18 @@ None of the tools change the stick they read. They write to a folder that you co
 | `add-song.js` | Adds a new song with a show to an existing project | yes |
 | `make-show.js` | Lists lights and songs, or replaces the show of a song that has one | no |
 | `watch-dmx.js` | Shows a DMX channel live when the Denon has "Broadcast Art-Net" on | no |
+| `artnet-viewer.js` | Shows all 512 channels live in the browser | yes |
+| `artnet-fake-sender.js` | Made-up light data for trying the viewer, sent only to this Mac | not meant for it |
+| `share/package.js` | Puts the viewer in a zip for somebody without Node, in `out/` | |
 
 ```
 node make-show.js <stick>
 node make-show.js <stick> --song "title"
 node add-song.js <stick> <song.mp3> --light "UV" --plan plans/uv.json --bpm 131 --first 38 --ms 299624 --title "Light test" --out out/new
 node watch-dmx.js 496
+node artnet-viewer.js
+node artnet-fake-sender.js
+node share/package.js
 ```
 
 `--first` is the first beat and `--ms` the length, both in milliseconds.

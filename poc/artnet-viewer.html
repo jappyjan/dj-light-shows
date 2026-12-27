@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Art-Net viewer</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; font: 14px/1.4 system-ui, sans-serif; background: #14161a; color: #e8eaed; }
+  body { margin: 16px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; min-height: 34px; }
+  h1 { font-size: 18px; margin: 0; }
+  h1::before { content: ''; display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; background: var(--state, #9aa0a6); }
+  [data-state=receiving] { --state: #4cc38a; } [data-state=waiting] { --state: #7aa7ff; } [data-state=lost], [data-state=stopped] { --state: #ff9f43; } [data-state=busy] { --state: #ff6369; }
+  select { font: inherit; padding: 4px 8px; }
+  p { margin: 4px 0 12px; color: #b4b9c0; min-height: 1.4em; }
+  #changed { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  #changed b, .key { color: #ffd84d; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 3px; font-variant-numeric: tabular-nums; }
+  .c { position: relative; height: 40px; background: #23262c; border-radius: 3px; overflow: hidden; outline: 2px solid transparent; outline-offset: -2px; contain: strict; }
+  .c i { position: absolute; inset: 0; background: #2f6fd6; transform-origin: bottom; transform: scaleY(0); }
+  .c span, .c b { position: absolute; left: 0; right: 0; text-align: center; }
+  .c span { top: 3px; font-size: 10px; color: #c3c8cf; } .c b { bottom: 3px; font-size: 14px; }
+  .zero b { color: #8a9099; font-weight: 400; } .hot { outline-color: #ffd84d; } .none { opacity: .35; }
+  .stale .c { opacity: .45; }
+</style>
+<header>
+  <h1 id="title" role="status">Starting…</h1>
+  <label id="pick" hidden>Universe <select id="source"></select></label>
+</header>
+<p id="detail"></p>
+<p id="changed"></p>
+<div id="grid"></div>
+<script>
+  const $ = (id) => document.getElementById(id), HOT = 1000;
+  const cells = Array.from({ length: 512 }, (_, i) => {
+    const el = document.createElement('div'); el.className = 'c none';
+    el.innerHTML = `<i></i><span>${i + 1}</span><b>–</b>`; $('grid').append(el);
+    return { el, bar: el.children[0], text: el.children[2], value: null, changed: -Infinity };
+  });
+  let chosen = null, shown = null, menu = '';
+  const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  // Art-Net counts universes from 0, most light software from 1.
+  const universe = (s) => `${s.universe + 1} (Art-Net ${s.universe})`;
+  const sender = (s) => s.from.startsWith('127.') ? `${s.from} (this Mac, not a real device)` : s.from;
+  $('source').onchange = () => { chosen = $('source').value; };
+
+  function status(state, title, detail) {
+    document.body.dataset.state = state; put($('title'), title); put($('detail'), detail);
+    document.body.classList.toggle('stale', state !== 'receiving');
+  }
+  function draw(values, fresh) {
+    const now = performance.now(), hot = [];
+    cells.forEach((c, i) => {
+      const v = values?.[i] ?? null;
+      if (v !== c.value) {
+        if (!fresh && v !== null) c.changed = now;
+        c.value = v; c.text.textContent = v ?? '–'; c.bar.style.transform = `scaleY(${(v ?? 0) / 255})`;
+        c.el.classList.toggle('zero', v === 0); c.el.classList.toggle('none', v === null);
+      }
+      if (fresh) c.changed = -Infinity;
+      const isHot = now - c.changed < HOT;
+      c.el.classList.toggle('hot', isHot);
+      if (isHot) hot.push(i + 1);
+    });
+    $('changed').innerHTML = values ? `<span class="key">Yellow</span> = changed in the last second: <b>${hot.join(', ') || 'none'}</b>` : '';
+  }
+  const live = new EventSource('/live');
+  live.onerror = () => status('stopped', 'The viewer is not running', 'Start it again.');
+  live.onmessage = ({ data }) => {
+    const s = JSON.parse(data), all = s.sources;
+    const current = all.find((x) => x.key === chosen) ?? all.find((x) => x.key === shown && x.live) ?? all.find((x) => x.live) ?? all.find((x) => x.key === shown) ?? all[0];
+    const options = JSON.stringify(all.map((x) => [x.key, x.live]));
+    if (options !== menu) {
+      menu = options; $('pick').hidden = all.length < 2;
+      $('source').replaceChildren(...all.map((x) => new Option(`${universe(x)} from ${x.from}${x.live ? '' : ', signal lost'}`, x.key)));
+    }
+    if (current && $('source').value !== current.key) $('source').value = current.key;
+    draw(current && Uint8Array.from(atob(current.values), (c) => c.charCodeAt(0)), current?.key !== shown || !current);
+    shown = current?.key ?? null;
+
+    if (s.port === 'busy') status('busy', 'Port already in use', `Another program on this Mac already uses the Art-Net port (UDP ${s.artnetPort}). Quit it, for example SoundSwitch or another viewer. This page keeps trying.`);
+    else if (s.port !== 'open') status('busy', 'Cannot listen for Art-Net', s.problem);
+    else if (s.blocked && !current?.live) status('busy', 'The Mac blocks the network', 'Open System Settings, Privacy & Security, Local Network, and allow the program that started this viewer.');
+    else if (!current) status('waiting', 'Waiting for data', `This Mac listens on ${s.addresses.join(', ') || 'no network'}, UDP port ${s.artnetPort}.${s.poll ? ` ${s.poll} asked for Art-Net devices and got an answer, but has not sent light data yet.` : ''}${s.other ? ` ${s.other.packets} packets from ${s.other.from} arrived that are not readable light data.` : ''}`);
+    else if (!current.live) status('lost', 'Signal lost', `Nothing from ${sender(current)}, universe ${universe(current)}, for ${Math.floor(current.age / 1000)} seconds. The last values stay visible.`);
+    else status('receiving', 'Receiving', `From ${sender(current)}  ·  universe ${universe(current)}  ·  ${current.perSecond} packets per second  ·  ${atob(current.values).length} channels`);
+  };
+</script>
+</html>

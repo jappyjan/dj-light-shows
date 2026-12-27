@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { main as addSong } from '../add-song.js';
+import { startViewer } from '../artnet-viewer.js';
 import { main } from '../make-show.js';
 import { beatClock, checkPlan } from '../src/design.js';
 import { openProject } from '../src/project.js';
@@ -139,6 +140,27 @@ test('the viewer reads a channel from Art-Net and answers a sender that looks fo
   await send(frame); await send(Buffer.from('noise')); await send(head(0x2000));
   assert.equal((await answer)[0].readUInt16LE(8), 0x2100);
   assert.deepEqual(got, [191]);
+});
+
+test('the live view keeps universes and senders apart, and says when the signal or the port is gone', async (t) => {
+  const view = await startViewer({ artnetPort: 0, webPort: 0, lostAfter: 150 }), sender = dgram.createSocket('udp4');
+  t.after(() => { view.close(); sender.close(); });
+  const port = view.artnetPort(), send = (universe, ...values) => {
+    const b = Buffer.alloc(18 + values.length); b.write('Art-Net\0', 'latin1'); b.writeUInt16LE(0x5000, 8); b.writeUInt16LE(universe, 14); b.writeUInt16BE(values.length, 16); b.set(values, 18);
+    return new Promise((ok) => sender.send(b, port, '127.0.0.1', ok));
+  };
+  assert.deepEqual([view.state().port, view.state().sources], ['open', []]);
+  await send(1, 9, 8); await send(0, 1, 2); await send(0, 255, 3);
+  for (let i = 0; i < 50 && (view.state().sources[0]?.packets ?? 0) < 2; i++) await new Promise((ok) => setTimeout(ok, 5));
+  const { sources } = view.state();
+  assert.deepEqual(sources.map((s) => [s.universe, s.from, s.packets, [...Buffer.from(s.values, 'base64')], s.live]), [[0, '127.0.0.1', 2, [255, 3], true], [1, '127.0.0.1', 1, [9, 8], true]]);
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.ok(view.state().sources.every((s) => !s.live && s.perSecond === 0));
+  const second = await startViewer({ artnetPort: port, webPort: 0 });
+  t.after(() => second.close());
+  assert.equal(second.state().port, 'busy');
+  const page = await fetch(second.url);
+  assert.match(await page.text(), /Art-Net/);
 });
 
 test('the song list survives reading and writing, and is refused when damaged', () => {

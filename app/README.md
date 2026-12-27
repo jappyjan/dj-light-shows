@@ -41,6 +41,7 @@ npm start
 
 5. **Live:** see on your own stage what the player tells the lights right now. The Mac and the player have to be in the same network, with
    "Broadcast Art-Net" on in the Engine Lighting preferences of the player. The app only listens.
+   The Mac must allow the app under System Settings, Privacy & Security, Local Network. The app says when it does not.
 
    ![Live](../docs/pictures/live.png)
 
@@ -75,7 +76,7 @@ For a first test unplug them anyway.
 | Saving straight into the project on the stick, with a `.djlights` folder beside it | not yet |
 | An ID added to a song that was in the list without one | not yet |
 | Looks, beat effects and patterns | not yet |
-| The Live view with a real player | not yet, only with a made-up sender |
+| The Live view with a real player | yes, with 0.1.0 on 27 December 2026 |
 | Opening a saved project in SoundSwitch again | not yet |
 | Changed or added lights in an existing project | not yet |
 | Shows from SoundSwitch that were changed in the app | not yet |

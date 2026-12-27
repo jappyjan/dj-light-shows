@@ -1,0 +1,23 @@
+ART-NET VIEWER
+
+Zeigt live alle 512 DMX-Kanäle, die der Denon über das Netzwerk sendet. Er hört nur zu und ändert nichts.
+
+STARTEN
+1. Die Zip-Datei doppelklicken und den Ordner "Art-Net Viewer" zum Beispiel auf den Schreibtisch legen.
+2. DJ Light Shows, SoundSwitch und andere Lichtprogramme beenden. Nur ein Programm kann zuhören.
+3. "Art-Net Viewer.command" doppelklicken.
+4. Beim ersten Mal sagt der Mac, dass er die Datei nicht prüfen kann. Auf "Fertig" klicken. Dann Systemeinstellungen >
+   Datenschutz & Sicherheit öffnen, nach unten scrollen und "Dennoch öffnen" klicken.
+5. Ein Terminal-Fenster geht auf, und die Anzeige öffnet sich im Browser.
+
+AM DENON
+- Denon und Mac sind im selben Netzwerk (nicht im Gast-WLAN).
+- Engine Lighting ist an, und in dessen Einstellungen ist "Broadcast Art-Net" an.
+
+WAS ES BEDEUTET
+Grün, "Receiving":           Der Denon sendet, und es kommt am Mac an.
+Blau, "Waiting for data":    Am Mac kommt nichts an.
+Rot, "Port already in use":  Ein anderes Lichtprogramm ist noch offen.
+
+BEENDEN
+Das Terminal-Fenster schließen.
