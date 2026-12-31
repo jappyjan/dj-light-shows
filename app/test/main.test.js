@@ -125,3 +125,9 @@ test('a SoundSwitch show can be removed after undo, and an empty one gives the f
   const r = await m.ask('save', { ...undone, shows: [{ id: 'e', name: 'Empty', song: from.guid, blocks: [] }] }); assert.ok(fs.readFileSync(file).equals(was));
   const again = await m.ask('save', { ...r.doc, shows: saved.shows }); await m.ask('save', { ...again.doc, shows: [], back: [from], removed: [from.guid] }); assert.ok(!fs.existsSync(file));
 });
+
+test('after a save the next light gets a number that no group of parts has', async () => {
+  const m = await mac(), s = stick(), { doc } = await m.ask('open', s), n = doc.nextId, bar = (row, address) => ({ id: row, name: `Bar ${row}`, address, size: 2, parts: [0, 1].map((i) => ({ row: row + i, name: `P${i} - Bar ${row}`, channels: [{ at: i, does: 'brightness', name: 'D' }] })) });
+  const { doc: saved } = await m.ask('save', { ...doc, lights: [...doc.lights, bar(n, 400), bar(n + 2, 410)], nextId: n + 4 }); assert.ok(saved.nextId > n + 4, 'the groups took numbers too');
+  const again = await m.ask('save', { ...saved, lights: [...saved.lights, bar(saved.nextId, 420)], nextId: saved.nextId + 2 }); assert.equal(again.doc.lights.length, doc.lights.length + 3);
+});

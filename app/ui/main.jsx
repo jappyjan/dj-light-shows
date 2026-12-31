@@ -50,8 +50,9 @@ function App() {
   const change = useCallback((make, merge = null) => {
     const s = box.current, made = make(s.doc);
     if (made === s.doc) return 0;
-    const { doc: next, lost } = follow(made, s.doc, s.saved), together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
-    if (lost) say(`${lost} ${lost === 1 ? 'block' : 'blocks'} of this light went too. Undo brings all back`);
+    const { doc: next, lost, cut } = follow(made, s.doc, s.saved), together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
+    if (cut.length) say(`${cut.map((n) => `“${n}”`).join(', ')}: not connected any more, because looks turn that channel on. If it is still plugged in there, change that`, 'bad');
+    else if (lost) say(`${lost} ${lost === 1 ? 'block' : 'blocks'} of this light went too. Undo brings all back`);
     put({ ...s, doc: next, past: together ? s.past : [...s.past.slice(-200), s.doc], future: [], merge: merge && { name: merge, at: Date.now() } });
     return lost;
   }, [put, say]);

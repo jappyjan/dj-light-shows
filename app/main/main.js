@@ -13,7 +13,7 @@ import { forStick, readTags } from '../core/mp3.js';
 import { explain, pictureOf, rangesOf } from '../core/picture.js';
 import { copyFolder, exportTo, inside, newProject, openShow, originalOf, previewShow, slashes, withPositions } from '../core/project.js';
 import { backups, hashOf, inWords, markOf, plainly, repairAll, SaveError } from '../core/saving.js';
-import { applyLights, describeCues, emptySetup } from '../core/setup.js';
+import { applyLights, describeCues, emptySetup, mainVenue } from '../core/setup.js';
 
 let window = null, leaving = false;
 /** The open project: { key, id, dir, location, base, seen, library, files, scanning, turn, name, dirty, drop, beside }. `dir` is null until it is saved for the first time.
@@ -183,7 +183,7 @@ function saveNow(doc, { force = false } = {}) {
   Object.assign(now, { base: r.base, seen: r.seen, key: r.key });
   const listed = new Set(r.base.songs.map((s) => s.guid));
   // The songs are where they were saved to, and what was removed is gone.
-  const next = { ...doc, base: now.dir, name: path.basename(now.dir).slice(0, -7), removed: [], back: [], songs: doc.songs.map(({ entry, ...s }) => ({ ...s, ...(entry && !listed.has(s.guid) ? { entry } : {}), ...(r.mp3s[s.guid] ? { mp3: r.mp3s[s.guid] } : {}) })) };
+  const next = { ...doc, nextId: Math.max(doc.nextId ?? 0, mainVenue(r.base.setup).nextRow), base: now.dir, name: path.basename(now.dir).slice(0, -7), removed: [], back: [], songs: doc.songs.map(({ entry, ...s }) => ({ ...s, ...(entry && !listed.has(s.guid) ? { entry } : {}), ...(r.mp3s[s.guid] ? { mp3: r.mp3s[s.guid] } : {}) })) };
   keep(next, false); settings({ last: r.key });
   if (first) fs.rmSync(workFile(old), { force: true });
   if (!r.unchanged) { noteSaved(next.songs); look(); }

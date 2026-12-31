@@ -21,7 +21,7 @@ const rangesIn = (profile, a) => (a.wheel ? profile.wheels.find((w) => w.name ==
  * `devices` says per light what it is: { id, mode, maker, name, source }. `means` is for the picture:
  * { "row/channel": ranges }, with { "row/known": [] } for the parts of a known device and { "row/master": [] } where one dims all the others.
  * Lights without a device only have in it what they always had. `names` has everything that is known, for choosing a value,
- * `makers` who made the others, as the project says.
+ * `makers` who made the others, as the project says. `types` are SoundSwitch's numbers of all channels, for dropChannel() in changes.js.
  */
 export function explain(setup, lights, chosen = {}) {
   const devices = {}, means = {}, names = {}, makers = {}, parts = partsIn(setup, lights);
@@ -35,7 +35,7 @@ export function explain(setup, lights, chosen = {}) {
     const got = meansOf(mode, l, (row, at) => { const { profile, attributes = [] } = parts.find((x) => x.part.row === row) ?? {}, a = attributes.find((x) => x.channel === at); return a ? rangesIn(profile, a) : []; });
     Object.assign(means, got.means); Object.assign(names, got.names);
   }
-  return { devices, means, names, makers };
+  return { devices, means, names, makers, types: Object.fromEntries(parts.flatMap(({ part, attributes }) => attributes.map((a) => [`${part.row}/${a.channel}`, a.type]))) };
 }
 
 /** What the values of colour wheels and strobe channels stand for, where the setup knows it. What a show sends depends on this and on no library. */

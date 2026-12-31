@@ -1,11 +1,12 @@
 // What has to change along with a change in the project, whichever screen it was made on. Undo and redo go through here too.
 import { isEmpty, isMove } from './looks.js';
+import { DOES } from './lights.js';
 import { fitStages, onStage } from './stage.js';
 import { commonTracks, tracksOf } from './timeline.js';
-import { fitWired } from './wired.js';
+import { cutOff, fitWired } from './wired.js';
 
 /**
- * The project after a change, as { doc, lost }. Blocks and own settings whose light or channel is gone go with it (`lost` says how many), and
+ * The project after a change, as { doc, lost, cut }. Blocks and own settings whose light or channel is gone go with it (`lost` says how many, `cut` what is not connected any more to a channel that is still there), and
  * every light, and everything that is connected to a relay, has a place on every stage. `saved` is what is in the location. A show that is there but not in the project any more goes into
  * `removed`, or into `back` when SoundSwitch made it: then its first version is written again.
  */
@@ -39,7 +40,7 @@ export function follow(doc, before, saved) {
     if (ours.length) next = { ...next, removed: [...removed, ...ours] };
     if (theirs.length) next = { ...next, back: [...back, ...theirs] };
   }
-  return { doc: next, lost };
+  return { doc: next, lost, cut: next.wired === doc.wired ? [] : cutOff(doc.wired, next.wired, doc.lights) };
 }
 
 /** Everything that is said about channels ("row/at") under the keys that `to` gives, or null for one that is gone. A block of that is on "gone" then. */
@@ -50,10 +51,13 @@ export function moveKeys(doc, to) {
     shows: doc.shows.map((s) => ({ ...s, blocks: s.blocks.map((b) => { const track = to(b.track) ?? 'gone'; return track === b.track ? b : { ...b, track }; }), ...(s.parts ? { parts: s.parts.map((p) => (p.own ? { ...p, own: keys(p.own) } : p)) } : {}) })),
   };
 }
-/** Takes a channel out of a light with one part. Those behind it move up, and what is connected to them, their places and their blocks go along. */
-export function dropChannel(doc, id, at) {
-  const light = doc.lights.find((l) => l.id === id), { row } = light.parts[0], less = (n) => (n > at ? n - 1 : n), to = (k) => { const m = new RegExp(`^${row}/(\\d+)$`).exec(k), n = m && Number(m[1]); return !m ? k : n === at ? null : `${row}/${less(n)}`; };
-  return { ...moveKeys(doc, to), lights: doc.lights.map((l) => (l === light ? { ...l, size: l.size - 1, parts: [{ ...l.parts[0], channels: l.parts[0].channels.filter((x) => x.at !== at).map((x) => ({ ...x, at: less(x.at), ...(x.fine === undefined ? {} : { fine: less(x.fine) }) })) }] } : l)) };
+/**
+ * Takes a channel out of a light with one part. Those behind it move up, and what is connected to them, their places and their blocks go along. With `types` (see explain() in picture.js) they
+ * say which one SoundSwitch's switches know them by, because their place does not tell that any more.
+ */
+export function dropChannel(doc, id, at, types = {}) {
+  const light = doc.lights.find((l) => l.id === id), { row } = light.parts[0], less = (n) => (n > at ? n - 1 : n), type = (x) => x.type ?? types[`${row}/${x.at}`], to = (k) => { const m = new RegExp(`^${row}/(\\d+)$`).exec(k), n = m && Number(m[1]); return !m ? k : n === at ? null : `${row}/${less(n)}`; };
+  return { ...moveKeys(doc, to), lights: doc.lights.map((l) => (l === light ? { ...l, size: l.size - 1, parts: [{ ...l.parts[0], channels: l.parts[0].channels.filter((x) => x.at !== at).map((x) => ({ ...x, ...(type(x) && !DOES[x.does] ? { type: type(x) } : {}), at: less(x.at), ...(x.fine === undefined ? {} : { fine: less(x.fine) }) })) }] } : l)) };
 }
 
 /**

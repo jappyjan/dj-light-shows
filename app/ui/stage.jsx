@@ -265,7 +265,7 @@ function Light({ light, doc, known, say, change, choose, setDevice, setLight, st
     <div className="buttons"><button onClick={copy}>Copy</button><button className="bad" onClick={remove}>Remove</button></div>
     <details open={detailed || undefined}><summary>Details</summary>
       {place && <Exact {...{ place, put }} />}
-      <Channels light={light} update={(make, merge) => setLight(light.id, make, merge)} drop={(at) => { const lost = change((d) => dropChannel(d, light.id, at)), last = at === light.size - 1; if (!last || lost) say(`Channel ${light.address + at + 1} removed${lost ? `, with ${count(lost, 'block')} in your shows` : ''}.${last ? ' Undo brings it back' : ' Those after it have one number less now. If that is not so on the light itself, undo it'}`); }} />
+      <Channels light={light} update={(make, merge) => setLight(light.id, make, merge)} drop={(at) => { const lost = change((d) => dropChannel(d, light.id, at, known.types)), last = at === light.size - 1; if (!last || lost) say(`Channel ${light.address + at + 1} removed${lost ? `, with ${count(lost, 'block')} in your shows` : ''}.${last ? ' Undo brings it back' : ' Those after it have one number less now. If that is not so on the light itself, undo it'}`); }} />
     </details></>;
 }
 /** What every channel does, for people who have the manual open. */

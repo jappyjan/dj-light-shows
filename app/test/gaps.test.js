@@ -205,6 +205,22 @@ test('switches of SoundSwitch stay on their relay when one before it is removed'
 test('damaged blocks, parts and positions are left out, and blocks on a light that another program removed do not stop a save', () => {
   const p = put({ ...newProject('Gone', 'gone'), lights: [box, light(20, 'Par', 0, ['brightness', 'red', 'green', 'blue'])], nextId: 30 }, 'gone'), up = path.join(p.stick, 'SoundSwitch'), file = path.join(up, 'Gone.djlights/project.json'), setup = path.join(p.dir, 'SoundSwitchVenues.bin'); let o = openPlace(p.dir, p.stick);
   p.save(o, { ...o.doc, shows: [{ id: 's', name: 's', song: null, parts: [{ from: 0, to: 4 }], blocks: [{ id: '1', track: '20', from: 0, to: 4, move: 'on' }, { id: '2', track: '6/1', from: 0, to: 4 }] }] }); const was = fs.readFileSync(file, 'utf8'), open = (go) => { const j = JSON.parse(was); go(j.doc); fs.writeFileSync(file, JSON.stringify(j)); return openPlace(p.dir, p.stick).doc; };
-  const s = open((d) => { d.shows[0].blocks.push(null, { id: '3', from: 0, to: 1 }); d.shows[0].parts.push(null); d.positions.push(null); }); assert.deepEqual([s.shows[0].blocks.map((b) => b.id), s.shows[0].parts.length, s.positions.length], [['1', '2'], 1, o.doc.positions.length]); assert.deepEqual(open((d) => { d.shows[0].parts = 5; }).shows[0].parts, []);
+  const s = open((d) => { d.shows[0].blocks.push(null, { id: '3', from: 0, to: 1 }); d.shows[0].parts.push(null); d.shows[0].parts[0].own = { '6/0': null }; d.positions.push(null); }); assert.deepEqual([s.shows[0].blocks.map((b) => b.id), s.shows[0].parts.map((x) => x.own), s.positions.length], [['1', '2'], [{}], o.doc.positions.length]); assert.deepEqual(open((d) => { d.shows[0].parts = 5; }).shows[0].parts, []);
   fs.writeFileSync(file, was); fs.writeFileSync(setup, writeSetup(applyLights(readSetup(fs.readFileSync(setup)), [box], 'x'))); o = openPlace(p.dir, p.stick); assert.deepEqual([o.doc.lights.map((l) => l.id), o.doc.shows[0].blocks.map((b) => b.id)], [[6], ['2']]); assert.ok(o.notes.some((n) => /^One block went with/.test(n)));
+});
+test('switches stay on their relay after several changes at once, also without different names', () => {
+  const box3 = (...names) => ({ ...light(6, 'Box', 100, names.map(() => 'relay')), parts: [{ row: 6, name: 'Box', channels: names.map((name, at) => ({ at, does: 'relay', name })) }] }), typesOf = (f) => Object.fromEntries(mainVenue(f).profiles[0].modes[0].cells[0].attributes.map((a) => [a.channel, a.type]));
+  for (const names of [['A', 'B', 'C'], ['Relay', 'Relay', 'Relay']]) {
+    const three = box3(...names), f = applyLights(empty(), [three], 'x'), was = typesOf(f), { types } = explain(f, [three]), [less] = dropChannel({ lights: [three], stages: [], shows: [] }, 6, 0, types).lights, now = (l) => typesOf(applyLights(f, [l], 'x')), with_ = (make) => ({ ...less, ...make(less.parts[0].channels) });
+    assert.deepEqual(now(less), { 0: was[1], 1: was[2] });
+    const more = with_((c) => ({ size: 3, parts: [{ ...less.parts[0], channels: [...c, { at: 2, does: 'relay', name: 'New' }] }] })); assert.deepEqual([now(more)[0], now(more)[1], Object.values(was).includes(now(more)[2])], [was[1], was[2], false], 'a switch for the one that is gone does nothing');
+    assert.deepEqual(now(with_((c) => ({ parts: [{ ...less.parts[0], channels: c.with(1, { ...c[1], name: 'Fog' }) }] }))), { 0: was[1], 1: was[2] });
+    const again = applyLights(f, [less], 'x'); assert.equal(applyLights(again, [less], 'x'), again, 'nothing changes the second time');
+  }
+});
+test('what is cut off because looks turn its channel on is named', () => {
+  const doc = { ...newProject('Cut', 'cut'), lights: [box], wired: { '6/0': { kind: 'smoke', name: 'Fog' } } }, uv = { ...box, parts: [{ ...box.parts[0], channels: box.parts[0].channels.map((c, i) => (i ? c : { ...c, does: 'uv' })) }] };
+  assert.deepEqual([follow({ ...doc, lights: [uv] }, doc, null).cut, follow({ ...doc, lights: [] }, doc, null).cut], [['Fog'], []]);
+  const p = put({ ...newProject('Uv', 'uv'), lights: [uv], nextId: 30 }, 'uv'), o = openPlace(p.dir, p.stick), file = path.join(p.stick, 'SoundSwitch/Uv.djlights/project.json'); p.save(o, { ...o.doc, wired: { '6/1': { kind: 'lamp' } } }); const j = JSON.parse(fs.readFileSync(file, 'utf8')); j.doc.wired['6/0'] = { kind: 'smoke', name: 'Fog' }; fs.writeFileSync(file, JSON.stringify(j));
+  const n = openPlace(p.dir, p.stick); assert.deepEqual(Object.keys(n.doc.wired), ['6/1']); assert.ok(n.notes.some((x) => /^“Fog”: not connected/.test(x)));
 });

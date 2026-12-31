@@ -90,6 +90,8 @@ export function fitWired(wired, lights) {
   const there = new Map(lights.flatMap((l) => l.parts.flatMap((p) => p.channels.map((c) => [`${p.row}/${c.at}`, c.does])))), list = Object.entries(wired), left = list.filter(([k, w]) => there.has(k) && (there.get(k) !== 'uv' || (!w.low && (w.kind === 'none' || LIT.includes(w.kind)))));
   return left.length === list.length ? wired : Object.fromEntries(left);
 }
+/** The names of what fitWired() took away although its channel is still there: it may still be plugged in. */
+export const cutOff = (before, after, lights) => { const there = new Map(lights.flatMap((l) => l.parts.flatMap((p) => p.channels.map((c) => [`${p.row}/${c.at}`, c.name])))); return Object.entries(before ?? {}).filter(([k, w]) => isWired(w) && !after?.[k] && there.has(k)).map(([k, w]) => wireName(w, there.get(k))); };
 /** What came from a file, with only what this app knows in it. */
 export const checkedWired = (wired) => Object.fromEntries(Object.entries(wired && typeof wired === 'object' ? wired : {}).filter(([k, w]) => /^\d+\/\d+$/.test(k) && w && typeof w === 'object').map(([k, w]) => [k, {
   kind: w.kind === 'none' || Object.hasOwn(WIRES, w.kind) ? w.kind : 'other', ...(typeof w.name === 'string' ? { name: w.name.slice(0, 80) } : {}), ...(typeof w.colour === 'string' && /^#[0-9a-f]{6}$/i.test(w.colour) ? { colour: w.colour } : {}),
