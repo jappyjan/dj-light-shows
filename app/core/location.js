@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsIn } from '../../poc/src/project.js';
-import { follow, moveKeys } from './changes.js';
+import { follow, moveKeys, unmarked } from './changes.js';
 import { madeFor } from './devices.js';
 import { DOES } from './lights.js';
 import { cleaned } from './mine.js';
@@ -165,7 +165,7 @@ const ordered = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (
 function ownFiles(doc, base, id, folder, hashes, mp3s, location, originalFile) {
   const { base: _, name: __, removed: ___, version: ____, back: _____, ...rest } = doc, dir = ownFolder(folder, id), files = {};
   const made = madeFor(doc.devices), songs = doc.songs.map(({ mp3, entry, ...s }) => { const file = mp3s[s.guid] ?? (mp3 && location && inside(location, mp3)); return { ...s, ...(file ? { file: slashes(file) } : {}) }; });
-  files[path.join(dir, 'project.json')] = Buffer.from(`${JSON.stringify({ format: FORMAT, id, name: doc.name, files: ordered(hashes), ...(made.length ? { made } : {}), doc: ordered({ ...rest, songs }) }, null, 1)}\n`);
+  files[path.join(dir, 'project.json')] = Buffer.from(`${JSON.stringify({ format: FORMAT, id, name: doc.name, files: ordered(hashes), ...(made.length ? { made } : {}), doc: ordered({ ...rest, lights: unmarked(doc.lights), songs }) }, null, 1)}\n`);
   for (const s of doc.shows) if (s.from) files[path.join(dir, 'originals', `${s.from.hash}.ssfile`)] = originalFile(s.from);
   return files;
 }

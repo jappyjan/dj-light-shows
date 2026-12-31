@@ -116,11 +116,13 @@ function attributes(channels, old = []) {
   // SoundSwitch's own switches go by the type of a channel, not by its place. When channels were taken out, those that stay say which type they
   // have (see dropChannel in changes.js). When another number of them is there without that, a channel is known by its name.
   const typed = channels.some((c) => c.type);
-  const general = (l) => l.filter((a) => GENERAL.includes(a.type)), single = (l, name) => l.filter((x) => x.name === name).length === 1, moved = typed ? new Map(channels.flatMap((c) => { const a = !DOES[c.does] && c.type && general(old).find((x) => x.type === c.type); return a ? [[c, a]] : []; })) : old.length === channels.length ? new Map() : new Map(channels.flatMap((c) => { const a = !DOES[c.does] && single(channels, c.name) && single(old, c.name) && general(old).find((x) => x.name === c.name); return a ? [[c, a]] : []; })), taken = new Set(moved.values());
+  const general = (l) => l.filter((a) => GENERAL.includes(a.type)), single = (l, name) => l.filter((x) => x.name === name).length === 1, moved = typed ? new Map(channels.flatMap((c) => { const a = !DOES[c.does] && c.type && channels.find((x) => !DOES[x.does] && x.type === c.type) === c && general(old).find((x) => x.type === c.type); return a ? [[c, a]] : []; })) : old.length === channels.length ? new Map() : new Map(channels.flatMap((c) => { const a = !DOES[c.does] && single(channels, c.name) && single(old, c.name) && general(old).find((x) => x.name === c.name); return a ? [[c, a]] : []; })), taken = new Set(moved.values());
+  // A type that is not in the setup yet, such as that of a light that was never saved, stays too.
+  const marked = new Map(); for (const c of channels) if (!DOES[c.does] && !moved.has(c) && GENERAL.includes(c.type) && ![...taken].some((a) => a.type === c.type) && ![...marked.values()].includes(c.type)) marked.set(c, c.type);
   const kept = channels.map((c) => moved.get(c) ?? (typed && !DOES[c.does] ? undefined : old.find((a) => a.channel === c.at && !taken.has(a) && doesOf(a, '') === c.does)) ?? (DOES[c.does] ? old.find((a) => a.type === DOES[c.does]) : typed ? undefined : old.find((a) => a.channel === c.at && !taken.has(a) && GENERAL.includes(a.type))));
   // The types of channels that are gone come last, so that a switch for one of those does nothing.
-  const free = GENERAL.filter((t) => !kept.some((a) => a?.type === t)).sort((a, b) => old.some((x) => x.type === a) - old.some((x) => x.type === b));
-  return channels.map((c, i) => (kept[i] ? { ...kept[i], name: c.name, channel: c.at, fine: c.fine ?? c.at } : { type: DOES[c.does] ?? free.shift(), name: c.name, channel: c.at, fine: c.fine ?? c.at, ranges: [] }));
+  const free = GENERAL.filter((t) => !kept.some((a) => a?.type === t) && ![...marked.values()].includes(t)).sort((a, b) => old.some((x) => x.type === a) - old.some((x) => x.type === b));
+  return channels.map((c, i) => (kept[i] ? { ...kept[i], name: c.name, channel: c.at, fine: c.fine ?? c.at } : { type: DOES[c.does] ?? marked.get(c) ?? free.shift(), name: c.name, channel: c.at, fine: c.fine ?? c.at, ranges: [] }));
 }
 /** Every part has a brightness and a strobe value, also when the light has no channel for it. */
 function valuesOf(list) {

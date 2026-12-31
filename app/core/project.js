@@ -100,7 +100,7 @@ function checkSetup(file, lights) {
   }
 }
 /** Relays, hazers, lasers and other things have the same numbers in the file, so what they are cannot be read back. */
-const plain = (lights) => JSON.stringify([...lights].sort((a, b) => a.id - b.id), (k, v) => (k === 'does' && !DOES[v] ? 'general' : v));
+const plain = (lights) => JSON.stringify([...lights].sort((a, b) => a.id - b.id), (k, v) => (k === 'type' ? undefined : k === 'does' && !DOES[v] ? 'general' : v));
 
 /** The same show, where only the lists of positions and saved switches it could use have grown since it was written. */
 function sameShow(now, next) {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
-import { dropChannel, follow } from '../core/changes.js';
+import { dropChannel, follow, unmarked } from '../core/changes.js';
 import { channelGroups, says } from '../core/channels.js';
 import { copyLight, nextRow, withFreeRows } from '../core/copies.js';
 import { joined, lightFrom } from '../core/device.js';
@@ -217,6 +217,23 @@ test('switches stay on their relay after several changes at once, also without d
     assert.deepEqual(now(with_((c) => ({ parts: [{ ...less.parts[0], channels: c.with(1, { ...c[1], name: 'Fog' }) }] }))), { 0: was[1], 1: was[2] });
     const again = applyLights(f, [less], 'x'); assert.equal(applyLights(again, [less], 'x'), again, 'nothing changes the second time');
   }
+});
+test('a relay can be removed, saved, opened and changed again, and switches stay on their relay', () => {
+  const abc = { ...box, size: 3, parts: [{ ...box.parts[0], channels: ['A', 'B', 'C'].map((name, at) => ({ at, does: 'relay', name })) }] }, p = put({ ...newProject('Drop', 'drop'), lights: [abc], nextId: 30 }, 'drop'), file = path.join(p.stick, 'SoundSwitch/Drop.djlights/project.json'), base = () => readSetup(fs.readFileSync(path.join(p.dir, 'SoundSwitchVenues.bin')));
+  const { types } = explain(base(), [abc]), is = () => explain(base(), openPlace(p.dir, p.stick).doc.lights).types, edit = (l, make) => ({ ...l, parts: [{ ...l.parts[0], channels: make(l.parts[0].channels) }] }), save = (make) => { const o = openPlace(p.dir, p.stick), lights = o.doc.lights.map(make); p.save(o, { ...o.doc, lights, wired: { '6/0': { kind: 'lamp' } } }); assert.ok(!('type' in JSON.parse(fs.readFileSync(file, 'utf8')).doc.lights[0].parts[0].channels[0])); return lights; };
+  const [less] = save((l) => dropChannel({ lights: [l], stages: [], shows: [] }, 6, 0, types).lights[0]); assert.equal(less.parts[0].channels[0].type, types['6/1']); assert.deepEqual(is(), { '6/0': types['6/1'], '6/1': types['6/2'] });
+  save((l) => edit(l, (c) => c.with(1, { ...c[1], name: 'Fog' }))); assert.deepEqual(is(), { '6/0': types['6/1'], '6/1': types['6/2'] });
+  save((l) => ({ ...edit(l, (c) => [...c, { at: 2, does: 'relay', name: 'New' }]), size: 3 })); assert.deepEqual([is()['6/0'], is()['6/1'], new Set(Object.values(is())).size], [types['6/1'], types['6/2'], 3]);
+});
+test('taking a removed relay back after a save gives it its old switches', () => {
+  const abc = { ...box, size: 3, parts: [{ ...box.parts[0], channels: ['A', 'B', 'C'].map((name, at) => ({ at, does: 'relay', name })) }] }, f = applyLights(empty(), [abc], 'x'), { types } = explain(f, [abc]);
+  assert.deepEqual(explain(applyLights(applyLights(f, dropChannel({ lights: [abc], stages: [], shows: [] }, 6, 0, types).lights, 'x'), [abc], 'x'), [abc]).types, types);
+});
+test('a new box keeps its types when a relay is removed before the first save', () => {
+  const four = { ...box, id: 9, parts: [{ ...box.parts[0], row: 9 }] }, seen = (l) => explain(applyLights(empty(), [l], 'x'), [l]).types, drop = (l, at, t = seen(l)) => dropChannel({ lights: [l], stages: [], shows: [] }, 9, at, t).lights[0], all = seen(four), one = drop(four, 0), two = drop(one, 1);
+  assert.deepEqual(seen(one), { '9/0': all['9/1'], '9/1': all['9/2'], '9/2': all['9/3'] }); assert.deepEqual(seen(two), { '9/0': all['9/1'], '9/1': all['9/3'] });
+  const add = { ...one, size: 4, parts: [{ ...one.parts[0], channels: [...one.parts[0].channels, { at: 3, does: 'relay', name: 'New' }] }] }, less = drop(add, 0, { '9/3': all['9/2'] }).parts[0].channels; assert.deepEqual(less.map((c) => c.type), [all['9/2'], all['9/3'], undefined], 'old numbers never give one type to two');
+  assert.ok(!JSON.stringify(unmarked([add])).includes('"type"')); assert.equal(unmarked([four])[0], four);
 });
 test('what is cut off because looks turn its channel on is named', () => {
   const doc = { ...newProject('Cut', 'cut'), lights: [box], wired: { '6/0': { kind: 'smoke', name: 'Fog' } } }, uv = { ...box, parts: [{ ...box.parts[0], channels: box.parts[0].channels.map((c, i) => (i ? c : { ...c, does: 'uv' })) }] };

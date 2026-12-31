@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
+import { unmarked } from '../core/changes.js';
 import { deviceOf, madeFor, searchDevices, shownDevice } from '../core/devices.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
@@ -183,7 +184,7 @@ function saveNow(doc, { force = false } = {}) {
   Object.assign(now, { base: r.base, seen: r.seen, key: r.key });
   const listed = new Set(r.base.songs.map((s) => s.guid));
   // The songs are where they were saved to, and what was removed is gone.
-  const next = { ...doc, nextId: Math.max(doc.nextId ?? 0, mainVenue(r.base.setup).nextRow), base: now.dir, name: path.basename(now.dir).slice(0, -7), removed: [], back: [], songs: doc.songs.map(({ entry, ...s }) => ({ ...s, ...(entry && !listed.has(s.guid) ? { entry } : {}), ...(r.mp3s[s.guid] ? { mp3: r.mp3s[s.guid] } : {}) })) };
+  const next = { ...doc, lights: unmarked(doc.lights), nextId: Math.max(doc.nextId ?? 0, mainVenue(r.base.setup).nextRow), base: now.dir, name: path.basename(now.dir).slice(0, -7), removed: [], back: [], songs: doc.songs.map(({ entry, ...s }) => ({ ...s, ...(entry && !listed.has(s.guid) ? { entry } : {}), ...(r.mp3s[s.guid] ? { mp3: r.mp3s[s.guid] } : {}) })) };
   keep(next, false); settings({ last: r.key });
   if (first) fs.rmSync(workFile(old), { force: true });
   if (!r.unchanged) { noteSaved(next.songs); look(); }
