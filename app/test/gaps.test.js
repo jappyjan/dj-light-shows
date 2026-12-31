@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
-import { dropChannel, follow, unmarked } from '../core/changes.js';
+import { dropChannel, follow, marked, unmarked } from '../core/changes.js';
 import { channelGroups, says } from '../core/channels.js';
 import { copyLight, nextRow, withFreeRows } from '../core/copies.js';
 import { joined, lightFrom } from '../core/device.js';
@@ -16,7 +16,7 @@ import { explain, pictureOf, rangesOf } from '../core/picture.js';
 import { alwaysOn, starts } from '../core/looks.js';
 import { exportTo, newProject, previewShow } from '../core/project.js';
 import { backups } from '../core/saving.js';
-import { addCues, applyLights, describe, emptySetup, mainVenue } from '../core/setup.js';
+import { addCues, applyLights, describe, emptySetup, mainVenue, takenOver } from '../core/setup.js';
 import { readSetup, writeSetup } from '../core/setup-format.js';
 import { defaultStage, onStage, partOffset, widthOf } from '../core/stage.js';
 import { tracksOf } from '../core/timeline.js';
@@ -225,9 +225,18 @@ test('a relay can be removed, saved, opened and changed again, and switches stay
   save((l) => edit(l, (c) => c.with(1, { ...c[1], name: 'Fog' }))); assert.deepEqual(is(), { '6/0': types['6/1'], '6/1': types['6/2'] });
   save((l) => ({ ...edit(l, (c) => [...c, { at: 2, does: 'relay', name: 'New' }]), size: 3 })); assert.deepEqual([is()['6/0'], is()['6/1'], new Set(Object.values(is())).size], [types['6/1'], types['6/2'], 3]);
 });
-test('taking a removed relay back after a save gives it its old switches', () => {
-  const abc = { ...box, size: 3, parts: [{ ...box.parts[0], channels: ['A', 'B', 'C'].map((name, at) => ({ at, does: 'relay', name })) }] }, f = applyLights(empty(), [abc], 'x'), { types } = explain(f, [abc]);
-  assert.deepEqual(explain(applyLights(applyLights(f, dropChannel({ lights: [abc], stages: [], shows: [] }, 6, 0, types).lights, 'x'), [abc], 'x'), [abc]).types, types);
+test('a new relay never gets the switch of a removed one, also after a save, and going back gives every relay its own again', () => {
+  const doc = (l) => ({ lights: [l], stages: [], shows: [] }), named = (...names) => ({ ...box, size: names.length, parts: [{ ...box.parts[0], channels: names.map((name, at) => ({ at, does: 'relay', name })) }] }), typesOf = (f, l) => explain(f, [l]).types;
+  const withNew = (l) => ({ ...l, size: l.size + 1, parts: [{ ...l.parts[0], channels: [...l.parts[0].channels, { at: l.size, does: 'relay', name: 'New' }] }] });
+  for (const names of [['A', 'B', 'C'], ['Relay', 'Relay', 'Relay']]) {
+    const abc = named(...names), start = applyLights(empty(), [abc], 'x'), types = typesOf(start, abc), base = addCues(start, [0, 1, 2].map((n) => ({ name: `Switch ${n}`, values: [{ row: 6, type: types[`6/${n}`], value: 0xffffffff }] })), 'theirs').setup;
+    const save = (f, l) => { const g = applyLights(f, [l], 'x'); return { f: g, l: unmarked([l])[0], over: takenOver(f, g, [l], 'x') }; }, back = (f, l) => marked([l], typesOf(applyLights(f, [l], 'x'), l))[0], drop = (f, l, at) => dropChannel(doc(l), 6, at, typesOf(f, l)).lights[0];
+    const one = save(base, drop(base, abc, 0)), more = save(one.f, withNew(one.l)); assert.equal(typesOf(more.f, more.l)['6/2'], 85); assert.deepEqual([one.over, more.over], [[], []]);
+    // Two removals with a save after each, then back one step at a time.
+    const first = back(base, abc), second = back(one.f, one.l), two = save(one.f, drop(one.f, one.l, 0)); assert.deepEqual(typesOf(applyLights(two.f, [second], 'x'), second), { '6/0': types['6/1'], '6/1': types['6/2'] }); assert.deepEqual(typesOf(applyLights(two.f, [first], 'x'), first), types);
+    // Only with four relays there is no other type, so then it is said.
+    const full = save(base, withNew(abc)), gone = save(full.f, drop(full.f, full.l, 0)), last = save(gone.f, withNew(gone.l)), atOnce = save(full.f, withNew(drop(full.f, full.l, 0))); assert.deepEqual([full.over, gone.over, last.over, atOnce.over], [[], [], [{ name: 'Switch 0', on: 'New' }], [{ name: 'Switch 0', on: 'New' }]]);
+  }
 });
 test('a new box keeps its types when a relay is removed before the first save', () => {
   const four = { ...box, id: 9, parts: [{ ...box.parts[0], row: 9 }] }, seen = (l) => explain(applyLights(empty(), [l], 'x'), [l]).types, drop = (l, at, t = seen(l)) => dropChannel({ lights: [l], stages: [], shows: [] }, 9, at, t).lights[0], all = seen(four), one = drop(four, 0), two = drop(one, 1);

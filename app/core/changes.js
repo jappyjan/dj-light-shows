@@ -59,6 +59,8 @@ export function dropChannel(doc, id, at, types = {}) {
   const light = doc.lights.find((l) => l.id === id), { row } = light.parts[0], less = (n) => (n > at ? n - 1 : n), own = new Set(light.parts[0].channels.map((x) => x.type)), known = (x) => types[`${row}/${x.at}`], type = (x) => x.type ?? (own.has(known(x)) ? undefined : known(x)), to = (k) => { const m = new RegExp(`^${row}/(\\d+)$`).exec(k), n = m && Number(m[1]); return !m ? k : n === at ? null : `${row}/${less(n)}`; };
   return { ...moveKeys(doc, to), lights: doc.lights.map((l) => (l === light ? { ...l, size: l.size - 1, parts: [{ ...l.parts[0], channels: l.parts[0].channels.filter((x) => x.at !== at).map((x) => ({ ...x, ...(type(x) && !DOES[x.does] ? { type: type(x) } : {}), at: less(x.at), ...(x.fine === undefined ? {} : { fine: less(x.fine) }) })) }] } : l)) };
 }
+/** The same lights with the types that their channels have now, for going back to them after a save. `types` is from explain() in picture.js. */
+export const marked = (lights, types) => lights.map((l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, channels: p.channels.map((c) => (DOES[c.does] || c.type || !types[`${p.row}/${c.at}`] ? c : { ...c, type: types[`${p.row}/${c.at}`] })) })) }));
 /** The lights as they are saved. The types are in SoundSwitch's own file then, so the marks of dropChannel() are not needed any more. */
 export const unmarked = (lights) => lights.map((l) => (l.parts.some((p) => p.channels.some((c) => 'type' in c)) ? { ...l, parts: l.parts.map((p) => ({ ...p, channels: p.channels.map(({ type, ...c }) => c) })) } : l));
 

@@ -8,7 +8,9 @@ import path from 'node:path';
 import { _electron as electron } from 'playwright-core';
 import { readScript } from '../../poc/src/script.js';
 import { readTags } from '../core/mp3.js';
+import { explain } from '../core/picture.js';
 import { openBase, openedProject } from '../core/project.js';
+import { describe } from '../core/setup.js';
 import { OWN } from '../library/own.js';
 import { artDmx, demoProject, demoSong, drawnPattern } from './demo.js';
 
@@ -232,6 +234,11 @@ if (part === 'scratch') {
   await choose(at('stick')); await button('Save').click(); await page.getByRole('dialog', { name: 'These will run' }).getByText('Bar lamp left, Exit lamp').waitFor(); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click(); await page.locator('.saved', { hasText: /^Saved$/ }).waitFor();
   const files = all(at('stick')); await quit(); fs.rmSync(at('user'), { recursive: true, force: true }); await launch(); await choose(at('stick')); await button(/^Open location/).click(); await go('Stage'); assert.deepEqual(await page.locator('.list .list b').allTextContents(), ['Bar lamp left', 'Exit lamp', 'Stage fan']); assert.equal(await page.locator('.lightbox').count(), 5);
   await page.locator('.list .list button', { hasText: 'Stage fan' }).click(); await panel().getByRole('textbox', { name: 'Name' }).fill('Big fan'); await inside('Back').click(); await relay(1).click(); await inside('On/off').click(); await save(); assert.deepEqual(changed(files, all(at('stick'))).map((n) => path.basename(n)), ['project.json'], 'what is connected is only in the file of the app'); await inside('Dimmable').click(); await save();
+
+  // A relay is removed, saved, and brought back after that: every relay is again what it was for SoundSwitch
+  const types = () => { const { setup } = openBase(project(at('stick/SoundSwitch'))); return explain(setup, describe(setup)).types; }, was = types(); await go('Songs'); await go('Stage'); if (await button('Back').first().isVisible()) await button('Back').first().click(); await page.locator('.list button', { hasText: 'Relay box' }).click(); await panel().locator('summary', { hasText: 'Details' }).click();
+  await button('Remove channel 200').click(); await save(); assert.deepEqual([types()['5/0'], types()['5/1'], types()['5/2'], types()['5/3']], [was['5/1'], was['5/2'], was['5/3'], undefined]); await page.waitForTimeout(150); await shot('80-relay-removed');
+  await page.keyboard.press('Meta+z'); await page.waitForTimeout(150); await shot('81-relay-back'); await save(); assert.deepEqual(types(), was);
 
   // The same through the network
   const player = dgram.createSocket('udp4'), values = new Uint8Array(512), sending = setInterval(() => player.send(artDmx(values), PORT, '127.0.0.1', () => {}), 40), live = async (...v) => { values.set(v, 199); await page.waitForTimeout(250); const l = await lit(); return [l['5/0'], l['5/1'], l['5/2']]; };

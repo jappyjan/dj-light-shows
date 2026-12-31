@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
-import { unmarked } from '../core/changes.js';
+import { marked, unmarked } from '../core/changes.js';
 import { deviceOf, madeFor, searchDevices, shownDevice } from '../core/devices.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
@@ -14,7 +14,7 @@ import { forStick, readTags } from '../core/mp3.js';
 import { explain, pictureOf, rangesOf } from '../core/picture.js';
 import { copyFolder, exportTo, inside, newProject, openShow, originalOf, previewShow, slashes, withPositions } from '../core/project.js';
 import { backups, hashOf, inWords, markOf, plainly, repairAll, SaveError } from '../core/saving.js';
-import { applyLights, describeCues, emptySetup, mainVenue } from '../core/setup.js';
+import { applyLights, describeCues, emptySetup, mainVenue, takenOver } from '../core/setup.js';
 
 let window = null, leaving = false;
 /** The open project: { key, id, dir, location, base, seen, library, files, scanning, turn, name, dirty, drop, beside }. `dir` is null until it is saved for the first time.
@@ -180,7 +180,7 @@ const readAll = async (files) => { const songs = [], wrong = []; for (const f of
 function saveNow(doc, { force = false } = {}) {
   mendFirst(now.location);
   if (now.seen) { const o = follow({ ...readJson(workFile(now.key)), dir: now.dir, location: now.location, project: now.base?.id, seen: now.seen, dirty: true }, now.key); if (o) Object.assign(now, { dir: o.base.dir, base: o.base, seen: o.seen, key: o.key, beside: [...(now.beside ?? []), o.folder] }); }
-  const had = now.base?.guids, r = savePlace({ doc, dir: now.dir, location: now.location, seen: now.seen, before: now.base, force, originalFile, store: store(now.location) }), first = now.key !== r.key, old = now.key;
+  const had = now.base?.guids, setup = now.base?.setup, r = savePlace({ doc, dir: now.dir, location: now.location, seen: now.seen, before: now.base, force, originalFile, store: store(now.location) }), first = now.key !== r.key, old = now.key;
   Object.assign(now, { base: r.base, seen: r.seen, key: r.key });
   const listed = new Set(r.base.songs.map((s) => s.guid));
   // The songs are where they were saved to, and what was removed is gone.
@@ -188,7 +188,7 @@ function saveNow(doc, { force = false } = {}) {
   keep(next, false); settings({ last: r.key });
   if (first) fs.rmSync(workFile(old), { force: true });
   if (!r.unchanged) { noteSaved(next.songs); look(); }
-  return { doc: next, about: about(), unchanged: r.unchanged, lost: r.lost, replaced: doc.shows.filter((s) => !s.from && had?.has(s.song)).map((s) => s.song) };
+  return { doc: next, about: about(), unchanged: r.unchanged, lost: r.lost, switches: setup ? takenOver(setup, r.base.setup, doc.lights, now.id) : [], replaced: doc.shows.filter((s) => !s.from && had?.has(s.song)).map((s) => s.song) };
 }
 /** Where somebody wanted to save last, to try another name there. */
 let tried = null;
@@ -293,6 +293,8 @@ const actions = {
   preview: (doc, show) => { const made = previewShow(doc, now.base, show, originalFile); return { picture: pictureOf(made, doc.lights), ranges: rangesOf(made.setup, doc.lights) }; },
   /** Which devices the lights are, and what their values mean. */
   known: (doc) => explain(setupOf(doc), doc.lights, doc.devices),
+  /** Earlier versions of the lights, each with the types its relays have before a save. Undo needs them after it. */
+  marked: (doc, all) => { const seen = new Map(); return all.map((lights) => { const key = JSON.stringify(lights.map((l) => [l.id, l.parts])); if (!seen.has(key)) { let types = {}; try { types = explain(setupOf({ ...doc, lights }), lights, doc.devices).types; } catch { /* Lights that cannot be saved stay as they are. */ } seen.set(key, types); } return marked(lights, seen.get(key)); }); },
   /** Devices from the library. With `light` only those that it can be, and without a text those of its maker. */
   devices: (text, light = null, maker = null) => searchDevices(String(text), 40, { light, maker }),
   device: (id, light = null) => shownDevice(id, light),

@@ -5,8 +5,10 @@ import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { follow } from '../core/changes.js';
+import { dropChannel, follow } from '../core/changes.js';
 import { freshName } from '../core/saving.js';
+import { addCues } from '../core/setup.js';
+import { readSetup, writeSetup } from '../core/setup-format.js';
 import { defaultStage } from '../core/stage.js';
 import { demoProject } from './demo.js';
 
@@ -130,4 +132,13 @@ test('after a save the next light gets a number that no group of parts has', asy
   const m = await mac(), s = stick(), { doc } = await m.ask('open', s), n = doc.nextId, bar = (row, address) => ({ id: row, name: `Bar ${row}`, address, size: 2, parts: [0, 1].map((i) => ({ row: row + i, name: `P${i} - Bar ${row}`, channels: [{ at: i, does: 'brightness', name: 'D' }] })) });
   const { doc: saved } = await m.ask('save', { ...doc, lights: [...doc.lights, bar(n, 400), bar(n + 2, 410)], nextId: n + 4 }); assert.ok(saved.nextId > n + 4, 'the groups took numbers too');
   const again = await m.ask('save', { ...saved, lights: [...saved.lights, bar(saved.nextId, 420)], nextId: saved.nextId + 2 }); assert.equal(again.doc.lights.length, doc.lights.length + 3);
+});
+
+test('undo after a save has the types of the relays, and a switch that turns on something new is named', async () => {
+  const m = await mac(), at = path.join(work, `volumes ${++n}`, 'BOX'); fs.mkdirSync(at, { recursive: true }); const doc = await m.ask('create', 'Box', at), l = { id: 5, name: 'Box', address: 0, size: 4, parts: [{ row: 5, name: 'Box', channels: ['A', 'B', 'C', 'D'].map((name, i) => ({ at: i, does: 'relay', name })) }] };
+  let r = await m.ask('save', { ...doc.doc, lights: [l], nextId: 9 }); assert.deepEqual(r.switches, []);
+  const file = path.join(project(at, 'Box'), 'SoundSwitchVenues.bin'), of = (lights) => m.ask('known', { ...r.doc, lights }).then((k) => k.types), types = await of([l]); fs.writeFileSync(file, writeSetup(addCues(readSetup(fs.readFileSync(file)), [{ name: 'Fog', values: [{ row: 5, type: types['5/0'], value: 0xffffffff }] }], 'theirs').setup)); r = await m.ask('open', at);
+  const old = r.doc.lights, [tagged, same] = await m.ask('marked', r.doc, [old, old]); assert.deepEqual(tagged, same); assert.deepEqual(tagged[0].parts[0].channels.map((c) => c.type), Object.values(types));
+  r = await m.ask('save', dropChannel(r.doc, 5, 0, types)); assert.deepEqual(r.switches, []); assert.ok(!JSON.stringify(r.doc.lights).includes('"type"')); assert.deepEqual(await of(tagged), types);
+  const [less] = r.doc.lights; r = await m.ask('save', { ...r.doc, lights: [{ ...less, size: 4, parts: [{ ...less.parts[0], channels: [...less.parts[0].channels, { at: 3, does: 'relay', name: 'New' }] }] }] }); assert.deepEqual(r.switches, [{ name: 'Fog', on: 'New' }]);
 });

@@ -89,6 +89,7 @@ function App() {
     await flush().catch(() => {});
     setBusy('Saving…');
     try {
+      const olds = [...new Set(s.past.map((d) => d.lights))], known = olds.length ? await api.marked(s.doc, olds).catch(() => olds) : [], lightsOf = new Map(olds.map((l, i) => [l, known[i]]));
       let r;
       try { r = await (go ? go(s.doc) : api.save(s.doc)); } catch (e) {
         if (e.code !== 'outside') throw e;
@@ -100,9 +101,9 @@ function App() {
       }
       if (!r) return false;
       // Songs are where they were saved to, also in what can be undone.
-      const at = new Map(r.doc.songs.map((x) => [x.guid, x])), moved = (d) => ({ ...d, base: r.doc.base, name: r.doc.name, songs: d.songs.map((x) => (at.has(x.guid) ? { ...x, mp3: at.get(x.guid).mp3 } : x)) }), keep = canUndo(s.doc, s.saved, r.replaced);
+      const at = new Map(r.doc.songs.map((x) => [x.guid, x])), moved = (d) => ({ ...d, lights: lightsOf.get(d.lights) ?? d.lights, base: r.doc.base, name: r.doc.name, songs: d.songs.map((x) => (at.has(x.guid) ? { ...x, mp3: at.get(x.guid).mp3 } : x)) }), keep = canUndo(s.doc, s.saved, r.replaced);
       put({ ...box.current, doc: r.doc, kept: r.doc, clean: r.doc, saved: r.doc, about: r.about, agreed: key, merge: null, past: keep ? s.past.map(moved) : [], future: [] });
-      if (r.lost?.length) say(`Saved. The file of ${r.lost.length === 1 ? `“${r.lost[0]}”` : `${r.lost.length} songs`} is missing`, 'bad'); else say(r.unchanged ? 'Everything is saved already' : 'Saved');
+      if (r.lost?.length) say(`Saved. The file of ${r.lost.length === 1 ? `“${r.lost[0]}”` : `${r.lost.length} songs`} is missing`, 'bad'); else if (r.switches?.length) say(`Saved. ${r.switches.map((x) => `SoundSwitch’s switch “${x.name}” now turns on “${x.on}”`).join('. ')}`, 'bad'); else say(r.unchanged ? 'Everything is saved already' : 'Saved');
       return true;
     } catch (e) {
       if (e.code !== 'exists') { say(e.message, 'bad'); return false; }

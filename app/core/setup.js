@@ -110,8 +110,8 @@ function removeLight(v, l) {
   v.tracks = prune(v.tracks);
 }
 
-/** The channels of one part in SoundSwitch's terms. `old` are the channels it had: what is known about their values is kept. */
-function attributes(channels, old = []) {
+/** The channels of one part in SoundSwitch's terms. `old` are the channels it had: what is known about their values is kept. `used` are the types that saved switches set. */
+function attributes(channels, old = [], used = new Set()) {
   // One with a number of its own is there only once, so it is also found when it moved.
   // SoundSwitch's own switches go by the type of a channel, not by its place. When channels were taken out, those that stay say which type they
   // have (see dropChannel in changes.js). When another number of them is there without that, a channel is known by its name.
@@ -120,8 +120,8 @@ function attributes(channels, old = []) {
   // A type that is not in the setup yet, such as that of a light that was never saved, stays too.
   const marked = new Map(); for (const c of channels) if (!DOES[c.does] && !moved.has(c) && GENERAL.includes(c.type) && ![...taken].some((a) => a.type === c.type) && ![...marked.values()].includes(c.type)) marked.set(c, c.type);
   const kept = channels.map((c) => moved.get(c) ?? (typed && !DOES[c.does] ? undefined : old.find((a) => a.channel === c.at && !taken.has(a) && doesOf(a, '') === c.does)) ?? (DOES[c.does] ? old.find((a) => a.type === DOES[c.does]) : typed ? undefined : old.find((a) => a.channel === c.at && !taken.has(a) && GENERAL.includes(a.type))));
-  // The types of channels that are gone come last, so that a switch for one of those does nothing.
-  const free = GENERAL.filter((t) => !kept.some((a) => a?.type === t) && ![...marked.values()].includes(t)).sort((a, b) => old.some((x) => x.type === a) - old.some((x) => x.type === b));
+  // The types that switches still set, and those of channels that are gone, come last, so that a switch for something that was removed does nothing.
+  const free = GENERAL.filter((t) => !kept.some((a) => a?.type === t) && ![...marked.values()].includes(t)).sort((a, b) => used.has(a) - used.has(b) || old.some((x) => x.type === a) - old.some((x) => x.type === b));
   return channels.map((c, i) => (kept[i] ? { ...kept[i], name: c.name, channel: c.at, fine: c.fine ?? c.at } : { type: DOES[c.does] ?? marked.get(c) ?? free.shift(), name: c.name, channel: c.at, fine: c.fine ?? c.at, ranges: [] }));
 }
 /** Every part has a brightness and a strobe value, also when the light has no channel for it. */
@@ -228,7 +228,7 @@ function changeLight(f, v, was, l, projectId) {
 
   // Its channels changed. Other lights of the same make must not change with it, so then it gets a description of its own.
   const old = v.profiles.find((p) => p.guid === light.profile) ?? f.venues.flatMap((x) => x.profiles).find((p) => p.guid === light.profile);
-  const mode = old.modes[light.mode], cells = l.parts.map((p, i) => ({ ...mode.cells[i], attributes: attributes(p.channels, mode.cells[i].attributes) }));
+  const mode = old.modes[light.mode], cells = l.parts.map((p, i) => ({ ...mode.cells[i], attributes: attributes(p.channels, mode.cells[i].attributes, new Set(switched(f).filter((x) => x.row === p.row).map((x) => x.type))) }));
   const shared = f.venues.flatMap((x) => x.lights).filter((x) => x.profile === old.guid).length > 1;
   const next = { ...mode, cells, channels: Math.max(l.size, ...cells.flatMap((c) => c.attributes.map((a) => a.fine + 1))) };
   if (shared || !v.profiles.includes(old)) {
@@ -291,6 +291,20 @@ export function applyPositions(f, want, lights) {
     }
   }
   return f;
+}
+/** Everything that the saved switches set: { id, name, row, type, value }. */
+const switched = (f) => f.cues.items.flatMap((c) => c.venues.flatMap((v) => v.values.map((x) => ({ id: c.guid, name: c.name || 'No name', ...x }))));
+/**
+ * The saved switches that turn on something new after a save, because all four general types of its part are in use: { name, on }. `lights` are as they were saved, with the marks of
+ * dropChannel() in changes.js.
+ */
+export function takenOver(before, f, lights, projectId) {
+  const own = new Set(describeCues(f, projectId).filter((c) => c.own).map((c) => c.id)), had = new Set(before.cues.items.map((c) => c.guid)), parts = lights.flatMap((l) => l.parts), rows = new Set(rowsIn(mainVenue(before))), was = new Map(describe(before).flatMap((l) => l.parts.map((p) => [p.row, p.channels])));
+  const typesIn = (g, row, channels) => new Map(channels.map((c) => [typeOf(g, row, c.at), c]));
+  return switched(f).filter((x) => x.value && GENERAL.includes(x.type) && had.has(x.id) && !own.has(x.id) && rows.has(x.row)).flatMap((x) => {
+    const p = parts.find((q) => q.row === x.row), c = p && typesIn(f, x.row, p.channels).get(x.type), old = typesIn(before, x.row, was.get(x.row) ?? []).get(x.type);
+    return !c || c.type === x.type || (old && (old.name === c.name || !p.channels.some((q) => q.type))) ? [] : [{ name: x.name, on: c.name }];
+  });
 }
 /** The saved switches: { id, name, sets, own }. `sets` are the rows it turns on. `own`: made by this app, for a relay or value of a show. */
 export function describeCues(f, projectId = null) {
