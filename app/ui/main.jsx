@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { canUndo, follow } from '../core/changes.js';
 import { problems } from '../core/lights.js';
-import { fitParts, isEmpty, starts } from '../core/looks.js';
+import { alwaysOn, fitParts, isEmpty, starts } from '../core/looks.js';
 import { defaultStage, fitStages, onStage } from '../core/stage.js';
 import { tracksOf } from '../core/timeline.js';
 import { namedTracks } from '../core/wired.js';
@@ -74,14 +74,16 @@ function App() {
   const known = useKnown(doc, touched), tracks = useMemo(() => (doc ? namedTracks(tracksOf(doc.lights), doc.wired, known.means) : []), [doc?.lights, doc?.wired, known.means]);
   /** Hazers, lasers and so on that will run, as one short line. */
   const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks, box.current.about.cues)))];
+  /** Things that are on without a block, as a sentence. */
+  const always = () => { const all = alwaysOn(tracks); return all.length ? ` Reversed, so on by ${all.length === 1 ? 'itself' : 'themselves'} except where a block turns ${all.length === 1 ? 'it' : 'them'} off: ${all.join(', ')}.` : ''; };
 
   /** Writes into the location. Gives true when everything is saved. */
   const save = async ({ go = null } = {}) => {
     const s = box.current;
     if (!s || busy) return false;
     if (!go && s.about.saved && s.doc === s.clean) { say('Everything is saved already'); return true; }
-    const risky = runs(), key = risky.join();
-    if (key && key !== s.agreed && (await ask({ title: 'These will run', text: `${risky.join(', ')}. Only where you gave them a block.`, buttons: [[null, 'Cancel'], ['yes', 'Save', 'main']] })) !== 'yes') return false;
+    const risky = runs(), by = always(), key = risky.join() + by;
+    if (key && key !== s.agreed && (await ask({ title: 'These will run', text: `${risky.length ? `${risky.join(', ')}. Only where you gave them a block.` : ''}${by}`.trim(), buttons: [[null, 'Cancel'], ['yes', 'Save', 'main']] })) !== 'yes') return false;
     s.agreed = key;
     await flush().catch(() => {});
     setBusy('Saving…');
@@ -138,7 +140,7 @@ function App() {
     setBusy('Copying…');
     const r = await attempt(() => api.export(box.current.doc));
     setBusy(null);
-    if (r) { const a = await ask({ title: 'Your copy is ready', steps: ['Open the copy. Put everything in it on the stick.', state.about.saved ? 'Your music is not in the copy. It has to be on the stick already.' : 'Plug the stick into the Denon.', 'On the Denon: Engine Lighting on, “Override Scripted Tracks” off.', 'Load a song and press play.'], text: runs().length ? `Will run: ${runs().join(', ')}.` : null, buttons: [['show', 'Show in Finder'], [null, 'Done', 'main']] }); if (a) attempt(() => api.reveal(r.out)); }
+    if (r) { const a = await ask({ title: 'Your copy is ready', steps: ['Open the copy. Put everything in it on the stick.', state.about.saved ? 'Your music is not in the copy. It has to be on the stick already.' : 'Plug the stick into the Denon.', 'On the Denon: Engine Lighting on, “Override Scripted Tracks” off.', 'Load a song and press play.'], text: `${runs().length ? `Will run: ${runs().join(', ')}.` : ''}${always()}`.trim() || null, buttons: [['show', 'Show in Finder'], [null, 'Done', 'main']] }); if (a) attempt(() => api.reveal(r.out)); }
   };
   const restore = async () => {
     const all = await attempt(() => api.backups());
@@ -238,7 +240,7 @@ function App() {
   if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent }} />}{extras}</>;
 
   const wrong = problems(doc.lights).length > 0, show = open && (doc.shows.find((s) => s.song === open) ?? drafts[open]?.show), song = show && (doc.songs.find((s) => s.guid === open) ?? drafts[open]?.song);
-  const common = { doc, placed, known, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
+  const common = { doc, placed, known, all: tracks, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
   return <div className="shell">
     <header>
       <div className="place"><button className="icon" aria-label="All projects" title="All projects" onClick={home}><Icon n="back" /></button><span><b>{doc.name}</b><small title={state.about.location ?? undefined}>{state.about.location?.split('/').pop() ?? 'Not saved yet'}</small></span></div>

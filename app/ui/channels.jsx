@@ -1,12 +1,13 @@
 // The plain values of all 512 channels, with the light each of them belongs to. For finding out what a player or a show really sends.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { channelGroups, groupName, says } from '../core/channels.js';
+import { calm } from './parts.jsx';
 
 /** How long a channel stays marked after it changed. */
-const MARKED = 1000;
+const MARKED = 1000, SLOW = 500;
 /** `values()` gives the 512 values of now, or null. They are asked for all the time. */
 export function Channels({ lights, wired, known, values, dim = false }) {
-  const groups = useMemo(() => channelGroups(lights, known.names, wired, known.means), [lights, wired, known]), box = useRef(null), cells = useRef([]), last = useRef([]), draw = useRef(null);
+  const groups = useMemo(() => channelGroups(lights, known.names, wired), [lights, wired, known]), box = useRef(null), cells = useRef([]), last = useRef([]), draw = useRef(null);
   // What a channel is can change, so its words are written again then.
   useLayoutEffect(() => {
     const all = Array(512); let i = 0;
@@ -32,7 +33,7 @@ export function Channels({ lights, wired, known, values, dim = false }) {
     }
   };
   useLayoutEffect(() => { draw.current(); });
-  useEffect(() => { let id; const go = () => { draw.current(); id = requestAnimationFrame(go); }; go(); return () => cancelAnimationFrame(id); }, []);
+  useEffect(() => { let id, last = 0; /* With less movement on the Mac the bars do not flash. */ const go = (t = 0) => { if (!calm.matches || t - last >= SLOW) { last = t; draw.current(); } id = requestAnimationFrame(go); }; go(); return () => cancelAnimationFrame(id); }, []);
   return <div className={`channels${dim ? ' dim' : ''}`} ref={box} tabIndex={0} role="region" aria-label="Channels"><Cells groups={groups} /></div>;
 }
 const Cells = memo(({ groups }) => groups.map((g) => { const a = g.channels[0].n + 1, z = g.channels.at(-1).n + 1; return <section key={a} className={g.light ? 'used' : 'free'}>

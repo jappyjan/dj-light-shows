@@ -88,12 +88,12 @@ export const GOBOS = {
 const Gobos = ({ id, images }) => <>{Object.entries(GOBOS).map(([k, g]) => <symbol key={k} id={`${id}gobo-${k}`} viewBox="-50 -50 100 100" overflow="visible"><g fill="currentColor">{g}</g></symbol>)}
   {images.map((src, n) => <symbol key={src} id={`${id}gobo-own${n}`} viewBox="-50 -50 100 100" overflow="visible"><mask id={`${id}mask${n}`} maskUnits="userSpaceOnUse" x="-50" y="-50" width="100" height="100"><image href={src} x="-50" y="-50" width="100" height="100" /></mask><rect x="-50" y="-50" width="100" height="100" fill="currentColor" mask={`url(#${id}mask${n})`} /></symbol>)}</>;
 /** One of them by itself, for choosing it. */
-export const GoboIcon = ({ shape, image, size = 30 }) => (image ? <i className="gobo-icon" style={{ width: size, height: size, maskImage: `url(${image})` }} aria-hidden="true" /> : <svg width={size} height={size} viewBox="-50 -50 100 100" fill="currentColor" aria-hidden="true">{GOBOS[shape] ?? GOBOS.any}</svg>);
+export const GoboIcon = ({ shape, image, size = 30 }) => (image ? <i className="gobo-icon" style={{ width: size, height: size, maskImage: `url(${image})` }} aria-hidden="true" /> : <svg width={size} height={size} viewBox="-50 -50 100 100" fill="currentColor" aria-hidden="true">{(Object.hasOwn(GOBOS, shape) && GOBOS[shape]) || GOBOS.any}</svg>);
 
 /** Those that are drawn upright, also when they hang. */
 const UPRIGHT = ['uv', 'hazer', 'laser', 'ball', 'fan', 'thing'];
 /**
- * One view of a stage. `lights` is from onStage() in core/stage.js. `means` says what is known about the values (see explain() in core/devices.js). `frame()` gives a Map from row to what that part does right now (see core/dmx.js), and is asked again while `running`.
+ * One view of a stage. `lights` is from onStage() in core/stage.js. `means` says what is known about the values (see explain() in core/picture.js). `frame()` gives a Map from row to what that part does right now (see core/dmx.js), and is asked again while `running`.
  * Everything about changing the stage is in `edit`: { chosen: Set, down, pull, focus, grips, box }. `within` is the stage that has to fit in, when that is another one.
  */
 export function StageView({ stage, lights, means = null, view = 'front', frame = null, running = false, edit = null, names = false, zoom = 1, move = [0, 0], dim = false, svgRef, label = 'Stage', children, ghost = null, within = stage }) {
@@ -139,7 +139,7 @@ export function StageView({ stage, lights, means = null, view = 'front', frame =
           const c = m?.colours?.[i % m.colours.length], a = (m?.spin ?? 0) * Math.PI / 180 + i / rays.length * 2 * Math.PI;
           if (kind === 'ball') { const [around, high] = SPECKS[i], turn = around + (m?.spin ?? 0) * Math.PI / 180, far = 70 + 110 * Math.sqrt(1 - (high - 0.4) ** 2 * 1.6); rays[i].setAttribute('transform', `translate(${(far * Math.sin(turn)).toFixed(1)} ${(top ? far * Math.cos(turn) : 210 * high - 15).toFixed(1)})`); rays[i].style.opacity = top ? 0.8 : (0.45 + 0.45 * Math.cos(turn)).toFixed(2); } else if (kind === 'laser') { rays[i].setAttribute('transform', `rotate(${(s?.turn && !calm.matches ? 55 * Math.sin(a) : FAN[i]).toFixed(1)})`); rays[i].style.stroke = c ? `rgb(${c.join(' ')})` : ''; } else { rays[i].setAttribute('transform', `rotate(${(58 * Math.sin(a)).toFixed(1)})`); rays[i].style.opacity = (0.55 + 0.45 * Math.cos(a)).toFixed(2); }
         }
-        const gobo = el.querySelector('.gobo'), p0 = s?.pattern && special > 0 ? s.pattern : null, shape = p0 && (p0.image ? `own${images.indexOf(p0.image)}` : GOBOS[p0.shape] ? p0.shape : 'any');
+        const gobo = el.querySelector('.gobo'), p0 = s?.pattern && special > 0 ? s.pattern : null, shape = p0 && (p0.image ? `own${images.indexOf(p0.image)}` : Object.hasOwn(GOBOS, p0.shape) ? p0.shape : 'any');
         if (gobo.dataset.shape !== (shape ?? '')) { gobo.dataset.shape = shape ?? ''; if (shape) gobo.firstChild.setAttribute('href', `#${id}gobo-${shape}`); }
         if (shape) gobo.setAttribute('transform', `translate(${(m.sway * 1.1).toFixed(1)} ${top ? 235 : 300}) scale(1 ${(1 / b.length).toFixed(2)}) rotate(${(m.spin + m.sway).toFixed(1)})`);
         const says = s?.text && special > 0 ? s.text : '', text = el.querySelector('.light-says');

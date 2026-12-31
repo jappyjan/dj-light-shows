@@ -16,8 +16,10 @@ export const KINDS = {
   hazer: { name: 'Hazer', picture: 'hazer', modes: [['Haze and fan', ['hazer', 'hazer']], ['Haze only', ['hazer']]] },
   smoke: { name: 'Smoke machine', picture: 'hazer', modes: [['Smoke', ['smoke']], ['Smoke and fan', ['smoke', 'other']]] },
   laser: { name: 'Laser', picture: 'laser', modes: [['On and off', ['laser']], ['With pattern', ['laser', 'other', 'other']]] },
-  switch: { name: 'Switch box', picture: 'switch', modes: [['4 switches', times(4, 'relay')], ['2 switches', times(2, 'relay')], ['1 switch', times(1, 'relay')]] },
+  switch: { name: 'Relay box', picture: 'switch', modes: [['4 relays', times(4, 'relay')], ['2 relays', times(2, 'relay')], ['1 relay', times(1, 'relay')]] },
   other: { name: 'Something else', picture: 'other', modes: [] },
 };
+/** A name that nobody typed. Earlier versions called a relay a switch. */
+export const isPlain = (name) => ['Switch', ...Object.values(WORDS)].includes(name.replace(/ \d+$/, ''));
 export const channelsOf = (does) => does.map((d, at) => ({ at, does: d, name: named(d, at, does) }));
 export const makeLight = (id, name, address, does) => ({ id, name, address, size: does.length, parts: [{ row: id, name, channels: channelsOf(does) }] });

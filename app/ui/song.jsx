@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { effectOf, effectsFor, joinPart, LOOKS, applyMood, MOODS, moveEdge, retime, splitPart } from '../core/looks.js';
 import { editable, partsOf, timing, usable } from '../core/original.js';
-import { isLook, tracksOf } from '../core/timeline.js';
+import { isLook } from '../core/timeline.js';
 import { api } from './api.js';
 import { readAudio } from './audio.js';
 import { Beats } from './beats.jsx';
@@ -11,12 +11,11 @@ import { Colours, css, Effects, Looks, makeEffect, Movement } from './looks.jsx'
 import { partsFrom } from './find.js';
 import { Choice, clamp, Icon, mouse, newId, NumberField, Slider, TextField, time, typing, useFrame, useKey, Wave } from './parts.jsx';
 import { StageView } from './picture.jsx';
-import { namedTracks } from '../core/wired.js';
 import { useSeen } from './see.js';
 
 const ALL = { id: 'all', name: 'All lights', kind: 'colour', dims: true, lamps: [] };
 
-export function Song({ doc, placed, known, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
+export function Song({ doc, placed, known, all, change, commit, show, song: listed, attempt, say, ask, player, about, stages, stage, setStageId, back, go, inFile }) {
   const [original, setOriginal] = useState(null), [sound, setSound] = useState({ file: null }), [auto, setAuto] = useState(null), [mode, setMode] = useState('look'), [partId, setPartId] = useState(null), [view, setView] = useState('front'), [draft, setDraft] = useState(null), [finding, setFinding] = useState(false), [, redraw] = useReducer((n) => n + 1, 0), clock = useRef(null), screen = useRef(null);
   const from = show.from, song = useMemo(() => (original ? { ...listed, first: original.first, bpm: original.bpm, ms: Math.max(listed.ms, original.end) } : listed), [listed, original]);
   const setShow = useCallback((make, merge) => { const into = commit(); change((d) => { const c = into(d); return { ...c, shows: c.shows.map((s) => (s.id === show.id ? make(s) : s)) }; }, merge && `${show.id} ${merge}`); }, [commit, change, show.id]);
@@ -45,7 +44,6 @@ export function Song({ doc, placed, known, change, commit, show, song: listed, a
     if (a) { setShow(({ edited, ...s }) => ({ ...s, ...a })); setPartId(null); say(a.sure ? `${a.parts.length} parts found` : 'Not sure about the parts. Please check them'); }
   };
 
-  const all = useMemo(() => namedTracks(tracksOf(doc.lights), doc.wired, known.means), [doc.lights, doc.wired, known.means]);
   /** The show as SoundSwitch made it. When ours is in the project already, the first one has to be written there again. */
   const goBack = () => {
     if (inFile) setShow(({ parts, sure, edited, ...s }) => ({ ...s, blocks: partsOf(original.show, from.venue, editable(doc.lights, original.show, from.venue)) })); else change((d) => ({ ...d, shows: d.shows.filter((s) => s.id !== show.id) }));
