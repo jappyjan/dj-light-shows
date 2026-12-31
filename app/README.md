@@ -39,15 +39,16 @@ npm start
    **Is it not in the list? Make your own device.** Give it a name and say what its channels do. That is enough. If you like, go on with what the
    values mean, with a picture for every pattern (also one of your own), colours, directions and speeds, and try them at once.
    Lights with several parts and modes work too, and you can start from a copy of any device. Your devices stay when the app is
-   updated, and a saved project has those that it uses with it. When you change or delete one, the project says "Unsaved changes", and saving
-   brings its copy up to date.
+   updated, and a saved project has those that it uses with it. To change or delete one, choose it under "Add a light"
+   and click "Edit device…" or "Delete device…". The project then says "Unsaved changes", and saving brings its copy up to date. When two Macs
+   have different versions of a device, the newer one counts.
 
    ![Your own device](../docs/pictures/own-device.png)
 
-   **A relay box is not on the stage itself.** Click on it in the list and say what is on each channel: a lamp, spot, light bar, blacklight, strobe,
+   **A relay box is not on the stage itself.** Click on it in the list and say what is on each channel: a lamp, spot, light bar, UV lamp, strobe,
    laser, mirror ball, fan, smoke machine or something else. Give it a name, a colour, a size and how many there are, and put it where
    it hangs. A channel with nothing on it stays out of the picture. If the box can dim, choose "Dimmable" for a lamp. "Reversed" is for a thing
-   that is on when the value is low: it changes the picture and the words, not what is saved. All of this is only in the app: the SoundSwitch
+   that is on when the value is low: it changes the picture and the words, and blocks then turn it off. All of this is only in the app: the SoundSwitch
    project does not change.
 
    A light can have four relay channels. Add a box with eight as two boxes, the second one four numbers later. If the app does not know that
@@ -64,8 +65,9 @@ npm start
 
    Under "Beats", draw effects for all lights or for one light, on whole, half or quarter beats, and repeat them. The picture on top is made
    from what will really be saved. Shows from SoundSwitch open in the same grid. Tempo, first beat and the music file are under
-   "Details", relays and hazers have rows of their own, with the name of what is connected, and positions are on the stage. For a light the app knows, choose patterns,
-   colours and speeds by name instead of a number. The exact number from 0 to 255 is still there.
+   "Details", relays and hazers have rows of their own, with the name of what is connected, and positions are on the stage. "More rows" shows the
+   other channels of a light, such as its patterns. For a light the app knows, choose patterns and speeds by name instead of a number. The exact
+   number from 0 to 255 is still there. A colour wheel has no row: it follows the colours of the look.
 
    ![Patterns by name](../docs/pictures/by-name.png)
 
@@ -81,6 +83,7 @@ npm start
    The Mac must allow the app under System Settings, Privacy & Security, Local Network. The app says when it does not.
 
    ![Live](../docs/pictures/live.png)
+   ![Live, with things on a relay box](../docs/pictures/relay-live.png)
 
    "Channels" shows the plain values of all 512 channels instead, with the light they belong to and what they mean. What just changed
    has a yellow edge. The same view is there for a song that you edit.
@@ -99,13 +102,14 @@ that was moved or exchanged since stays as it is, and the app says which one.
   When somebody changed the project before that, it stays as it is, and the backup from before is there.
 - If another program changed the project in the meantime, the app asks before it writes.
 - A song in the location gets its ID in its tag, and the sound stays the same. A song from elsewhere is copied into the location.
-- Stages, parts, looks and beat effects go into `<project name>.djlights/`, beside the project and never inside it.
+- Stages, parts, looks, beat effects, your own devices and what is on relay boxes go into `<project name>.djlights/`, beside the project and never inside it.
 - "Export a copy" makes a complete copy of the project in another folder.
 
 ## Safety
 
 Everything can be used, also hazers, smoke machines and lasers. They only run where you give them a block of their own, never because all
-other lights are on, and never because of a look or a pattern. In a show that SoundSwitch made they keep doing what they did there. Which lights are treated this way goes by what a
+other lights are on, and never because of a look or a pattern. The exception is a thing that you set to "Reversed": it is on by itself until a block turns it off, and the app
+says so before saving. In a show that SoundSwitch made they keep doing what they did there. Which lights are treated this way goes by what a
 channel does and by names such as "Hazer" or "Laser", so call things what they are. The app says before saving if one of them will run.
 For a first test unplug them anyway.
 
@@ -137,7 +141,7 @@ For a first test unplug them anyway.
 - Songs whose tempo changes: a new show follows the first tempo only, and such a SoundSwitch show cannot be edited. It is kept as it is.
 - New shows for songs that are not MP3 files.
 - More than one SoundSwitch venue: the app uses the one with lights in it.
-- New lights with more than four relay, hazer, laser, pattern or other channels in one part, or with the same function twice in one part. The
+- New lights with more than four relay, hazer, laser or other channels in one part, or with the same function twice in one part. The
   app says so where you choose the mode. In an opened project they can still be recognised.
 - Fades on a relay channel. SoundSwitch's files only have steps for them.
 - Channels whose meaning depends on another channel. The picture then shows only one of the meanings.

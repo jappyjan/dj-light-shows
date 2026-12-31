@@ -33,18 +33,20 @@ When another Mac saves on top of a cut-off save, the file also remembers that (`
 back what nobody has touched. Folders that are links are never written into or copied, because they can lead out of the location.
 
 `project.json` also says which device of the library a light is, in `doc.devices`: `{ "<row of the light>": { id, mode } }` when the person chose it,
-`id: null` for "not this device", and `from: { id, mode }` or `like: <row>` for a light that was added from the library or is a copy. What the app
+`id: null` for "not this device", and `from: { id, mode, made }` or `like: <row>` for a light that was added from the library or is a copy. `made` is only there for a device that a person made: how it was when the light
+was added, so that a later change of the device does not change a light that is in shows already. What the app
 recognised by itself is not written. Nothing of this is in the `.ssproj`, and choosing a device changes no byte there. Ranges that the project has itself
 always win; the device only fills the gaps.
 
 What is connected to a relay channel is in `doc.wired`: `{ "<row>/<channel in the row, from 0>": { kind, name, colour, count, size, dims, low } }`. `kind: "none"` means
 that nothing is connected, no entry means that nobody has said it yet. `dims` is for a dimmable lamp, `low` for a thing that is on when the value is low.
-The place on a stage has the same key. The `.ssproj` has nothing of it and does not change when it changes.
+A UV channel beside relay channels can be in it too. It keeps its row of a UV lamp in shows, and without an entry it is a UV lamp. The place on a stage has the same key. The `.ssproj` has nothing of it and does not change when it changes.
 
 Devices that a person made are in `~/Library/Application Support/DJ Light Shows/my-devices.json` on the Mac, with ids that begin with `mine/`. Pictures of
 patterns are inside, as small PNGs. `project.json` has a copy of those that were chosen for its lights, in `made`, brought up to date
 whenever the project is saved. Another Mac takes them
-over when it opens the project, unless it has that device already: then its own stays as it is.
+over when it opens the project. When it has that device already, the one with the newer `changed` counts. Entries of `my-devices.json` that cannot be
+read stay in a file beside it, with `.old` in its name.
 
 Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.
 
