@@ -66,6 +66,8 @@ export function emptySetup(projectId, name) {
 
 /** What a channel with only a general number does is no more than a guess from its name (see guess), so it is nothing that could be written. */
 const said = (x) => JSON.stringify(x, (k, v) => (k === 'type' ? undefined : k === 'does' && !DOES[v] ? 'general' : v)), sameLight = (a, b) => said(a) === said(b);
+/** Whether its relays are other ones than in the setup, although they look the same (see dropChannel in changes.js). Only for a light with the same channels as there. */
+const retyped = (f, l) => l.parts.some((p) => p.channels.some((c) => !DOES[c.does] && GENERAL.includes(c.type) && typeOf(f, p.row, c.at) !== c.type));
 const shape = (l) => said(l.parts.map((p) => p.channels.map(({ at, fine, does }) => ({ at, fine, does }))));
 
 /**
@@ -74,7 +76,7 @@ const shape = (l) => said(l.parts.map((p) => p.channels.map(({ at, fine, does })
  */
 export function applyLights(f, want, projectId, devices = {}) {
   const wrong = problems(want), before = new Map(describe(f).map((l) => [l.id, l]));
-  const changed = want.filter((l) => !sameLight(l, before.get(l.id)));
+  const changed = want.filter((l) => !sameLight(l, before.get(l.id)) || retyped(f, l));
   if (!changed.length && want.length === before.size) return f;
   const mine = wrong.filter((w) => changed.some((l) => l.id === w.light));
   if (mine.length) throw new Error(mine.map((w) => w.text).join('\n'));
@@ -224,7 +226,7 @@ function changeLight(f, v, was, l, projectId) {
   light.address = l.address;
   l.parts.forEach((p, i) => { tracks.find((t) => t.row === p.row).name = l.parts.length > 1 ? p.name : l.name; });
   if (l.parts.length > 1 && l.name !== was.name) { const g = findGroup(v.tracks, new Set(l.parts.map((p) => p.row))); if (g.label === g.name) g.label = l.name; g.name = l.name; }
-  if (said(l.parts.map((p) => p.channels)) === said(was.parts.map((p) => p.channels))) return;
+  if (said(l.parts.map((p) => p.channels)) === said(was.parts.map((p) => p.channels)) && !retyped(f, l)) return;
 
   // Its channels changed. Other lights of the same make must not change with it, so then it gets a description of its own.
   const old = v.profiles.find((p) => p.guid === light.profile) ?? f.venues.flatMap((x) => x.profiles).find((p) => p.guid === light.profile);
@@ -237,7 +239,8 @@ function changeLight(f, v, was, l, projectId) {
     v.profiles.push(copy);
     light.profile = copy.guid; light.profileId = id;
   } else old.modes[light.mode] = next;
-  if (shape(l) === shape(was)) return;
+  const typesIn = (list) => JSON.stringify(list.map((c) => c.attributes.map((a) => a.type)));
+  if (shape(l) === shape(was) && typesIn(cells) === typesIn(mode.cells)) return;
   cells.forEach((c, i) => {
     const d = v.devices[at + i], types = d.values.map((id) => [v.values.find((x) => x.id === id).type, v.slots.find((x) => x.id === id).size]);
     if (JSON.stringify(types) === JSON.stringify(valuesOf(c.attributes).map((x) => [x.type, x.size]))) return;
@@ -292,8 +295,8 @@ export function applyPositions(f, want, lights) {
   }
   return f;
 }
-/** Everything that the saved switches set: { id, name, row, type, value }. */
-const switched = (f) => f.cues.items.flatMap((c) => c.venues.flatMap((v) => v.values.map((x) => ({ id: c.guid, name: c.name || 'No name', ...x }))));
+/** Everything that the saved switches set in the main venue: { id, name, row, type, value }. */
+const switched = (f) => { const { guid } = mainVenue(f); return f.cues.items.flatMap((c) => (c.venues.find((v) => v.guid === guid)?.values ?? []).map((x) => ({ id: c.guid, name: c.name || 'No name', ...x }))); };
 /**
  * The saved switches that turn on something new after a save, because all four general types of its part are in use: { name, on }. `lights` are as they were saved, with the marks of
  * dropChannel() in changes.js.

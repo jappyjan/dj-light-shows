@@ -230,12 +230,18 @@ test('a new relay never gets the switch of a removed one, also after a save, and
   const withNew = (l) => ({ ...l, size: l.size + 1, parts: [{ ...l.parts[0], channels: [...l.parts[0].channels, { at: l.size, does: 'relay', name: 'New' }] }] });
   for (const names of [['A', 'B', 'C'], ['Relay', 'Relay', 'Relay']]) {
     const abc = named(...names), start = applyLights(empty(), [abc], 'x'), types = typesOf(start, abc), base = addCues(start, [0, 1, 2].map((n) => ({ name: `Switch ${n}`, values: [{ row: 6, type: types[`6/${n}`], value: 0xffffffff }] })), 'theirs').setup;
-    const save = (f, l) => { const g = applyLights(f, [l], 'x'); return { f: g, l: unmarked([l])[0], over: takenOver(f, g, [l], 'x') }; }, back = (f, l) => marked([l], typesOf(applyLights(f, [l], 'x'), l))[0], drop = (f, l, at) => dropChannel(doc(l), 6, at, typesOf(f, l)).lights[0];
+    // The light's own list of values has to name the same types as its channels.
+    const save = (f, l) => { const g = applyLights(f, [l], 'x'), v = mainVenue(g), has = v.devices[0].values.map((id) => v.values.find((x) => x.id === id).type).filter((t) => t > 81 && t < 86); assert.deepEqual(has, Object.values(typesOf(g, l)).sort()); return { f: g, l: unmarked([l])[0], over: takenOver(f, g, [l], 'x') }; }, back = (f, l) => marked([l], typesOf(applyLights(f, [l], 'x'), l))[0], drop = (f, l, at) => dropChannel(doc(l), 6, at, typesOf(f, l)).lights[0];
     const one = save(base, drop(base, abc, 0)), more = save(one.f, withNew(one.l)); assert.equal(typesOf(more.f, more.l)['6/2'], 85); assert.deepEqual([one.over, more.over], [[], []]);
+    const swap = save(base, withNew(drop(base, abc, 0))); assert.deepEqual(typesOf(swap.f, swap.l), { '6/0': types['6/1'], '6/1': types['6/2'], '6/2': 85 }); save(more.f, back(base, abc));
+    // The same with a new one that looks exactly like the others.
+    const alike = withNew(drop(base, abc, 0)); alike.parts[0].channels[2].name = names[2]; const same = save(base, alike); assert.deepEqual(typesOf(same.f, same.l), { '6/0': types['6/1'], '6/1': types['6/2'], '6/2': 85 }); const again = save(same.f, back(base, abc)); assert.deepEqual(typesOf(again.f, again.l), types); assert.equal(save(again.f, again.l).f, again.f);
     // Two removals with a save after each, then back one step at a time.
     const first = back(base, abc), second = back(one.f, one.l), two = save(one.f, drop(one.f, one.l, 0)); assert.deepEqual(typesOf(applyLights(two.f, [second], 'x'), second), { '6/0': types['6/1'], '6/1': types['6/2'] }); assert.deepEqual(typesOf(applyLights(two.f, [first], 'x'), first), types);
     // Only with four relays there is no other type, so then it is said.
     const full = save(base, withNew(abc)), gone = save(full.f, drop(full.f, full.l, 0)), last = save(gone.f, withNew(gone.l)), atOnce = save(full.f, withNew(drop(full.f, full.l, 0))); assert.deepEqual([full.over, gone.over, last.over, atOnce.over], [[], [], [{ name: 'Switch 0', on: 'New' }], [{ name: 'Switch 0', on: 'New' }]]);
+    // A switch that sets this only in another venue says nothing about this one.
+    const else_ = structuredClone(full.f); for (const c of else_.cues.items) if (c.name === 'Switch 0') c.venues[0].guid = 'other'; const lessOther = save(else_, drop(else_, full.l, 0)); assert.deepEqual(save(lessOther.f, withNew(lessOther.l)).over, []);
   }
 });
 test('a new box keeps its types when a relay is removed before the first save', () => {

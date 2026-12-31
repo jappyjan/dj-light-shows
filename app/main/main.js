@@ -188,7 +188,8 @@ function saveNow(doc, { force = false } = {}) {
   keep(next, false); settings({ last: r.key });
   if (first) fs.rmSync(workFile(old), { force: true });
   if (!r.unchanged) { noteSaved(next.songs); look(); }
-  return { doc: next, about: about(), unchanged: r.unchanged, lost: r.lost, switches: setup ? takenOver(setup, r.base.setup, doc.lights, now.id) : [], replaced: doc.shows.filter((s) => !s.from && had?.has(s.song)).map((s) => s.song) };
+  let switches = []; try { if (setup) switches = takenOver(setup, r.base.setup, doc.lights, now.id); } catch { /* Everything is saved already, and this is only a hint. */ }
+  return { doc: next, about: about(), unchanged: r.unchanged, lost: r.lost, switches, replaced: doc.shows.filter((s) => !s.from && had?.has(s.song)).map((s) => s.song) };
 }
 /** Where somebody wanted to save last, to try another name there. */
 let tried = null;
