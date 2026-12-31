@@ -37,7 +37,7 @@ export const OWN = [
     { name: '3 channels (EU)', size: 3, parts: [part('Everything', 0, [programmes, c('other', 'Speed', [r(0, 127, 'Speed', 'other', { speed: 1 }), r(128, 255, 'To sound', 'other', { speed: 1 })]), c('other', 'Spot speed', [r(0, 255, 'Speed', 'other', { speed: 1 })])])] },
   ] },
   // The maker's data sheet says two channels. What they do is from a real project. Their values are taken as 0 to 100%.
-  { id: 'own/nh-110', maker: 'Eurolite', name: 'NH-110 Tour Hazer', codes: ['NH-110'], source: 'own', modes: [
+  { id: 'own/nh-110', maker: 'Eurolite', name: 'NH-110 Tour Hazer', codes: ['NH-110'], source: 'own', told: 'the maker’s data sheet. Its values are assumed', modes: [
     { name: '2 channels', size: 2, parts: [part('Hazer', 0, [c('hazer', 'Fan speed', [r(0, 255, 'Strength', 'level', { speed: 1 })]), c('smoke', 'Smoke', [r(0, 255, 'Strength', 'level', { speed: 1 })])])] },
   ] },
 ];

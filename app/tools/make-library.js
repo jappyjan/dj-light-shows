@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { faults, makerOf, packed, whyNot } from '../core/devices.js';
+import { faults, whyNot } from '../core/device.js';
+import { makerOf, packed } from '../core/devices.js';
 import { FIXES, OWN } from '../library/own.js';
 
 /** Makers that the databases write in more than one way. */
@@ -180,6 +181,23 @@ function qlcRange(c, kind, channel) {
   const has = Object.fromEntries(Object.entries(more).filter(([, v]) => v !== undefined));
   return { from: Math.min(from, to), to: Math.max(from, to), name: short(text || preset || 'Something'), what: 'other', ...has };
 }
+/**
+ * A channel that dims in one range and flashes in another is a shutter that also dims, wherever the database puts it. Its ranges, or null.
+ * One in the group for brightness stays there when its highest value is just bright.
+ */
+function dimsAndFlashes(caps, group) {
+  if (caps.length > 8 || group === 'Shutter') return null;
+  const list = useful('other', caps.map((c) => { const r = qlcRange(c, 'strobe', ''), t = c.text, wide = r.to - r.from > 24, blank = { from: r.from, to: r.to, name: r.name, what: 'other' };
+    if (/strob\w* off/i.test(t)) return { ...blank, what: 'open' };
+    if (r.what === 'strobe') return /strob|flash/i.test(t + (c.at.Preset ?? '')) && !/colou?r/i.test(t) ? r : blank;
+    if (/sound|music|audio|auto|macro|chang|gobo|sequence|no (func|effect)|based on/i.test(t)) return /based on/i.test(t) ? { ...blank, what: 'open' } : blank;
+    if (/\boff\b/i.test(t) && !/strob/i.test(t)) return { ...blank, what: 'closed' };
+    if (!wide && (r.what === 'level' || /\b(full|max)/i.test(t))) return { ...blank, what: 'open' };
+    return r;
+  })), size = (what) => list.filter((r) => what.includes(r.what)).reduce((n, r) => n + r.to - r.from + 1, 0);
+  if (size(['level']) < 25 || list.filter((r) => r.what === 'level').length > 1 || size(['strobe']) < 10 || size(['none', 'other']) > 100) return null;
+  return group === 'Intensity' && ['open', 'level'].includes(list.at(-1).what) ? null : list;
+}
 const QLC = { IntensityRed: 'red', IntensityGreen: 'green', IntensityBlue: 'blue', IntensityWhite: 'white', IntensityAmber: 'amber', IntensityUV: 'uv', IntensityDimmer: 'brightness', IntensityMasterDimmer: 'brightness', PositionPan: 'pan', PositionTilt: 'tilt', ColorWheel: 'wheel', GoboWheel: 'gobo' };
 function qlcChannel(el, laser) {
   const name = short(el.at.Name), preset = el.at.Preset ?? '', caps = children(el, 'Capability'), group = textOf(el, 'Group'), byte = child(el, 'Group')?.at.Byte ?? '0', colour = textOf(el, 'Colour').toLowerCase();
@@ -190,6 +208,8 @@ function qlcChannel(el, laser) {
     return { does: QLC[preset] ?? 'other', name, ranges: lamp ? [{ from: 0, to: 255, name: preset.replace('Intensity', ''), what: 'lamp', colours: [lamp], speed: 1 }] : /^Speed/.test(preset) ? [{ from: 0, to: 255, name: 'Speed', what: 'other', speed: /FastSlow/.test(preset) ? -1 : 1 }] : [] };
   }
   const own = caps.filter((c) => /^Color(Double)?Macro$/.test(c.at.Preset ?? '') || coloursIn(c.text)).length, gobos = caps.filter((c) => /^Gobo/.test(c.at.Preset ?? '') || /gobo|pattern/i.test(c.text)).length, strobes = caps.filter((c) => /^(Strobe|Shutter|Pulse)/.test(c.at.Preset ?? '') || /strob/i.test(c.text)).length;
+  const both = dimsAndFlashes(caps, group);
+  if (both) return { does: 'strobe', name, ranges: useful('strobe', both) };
   let does = 'other', kind = null;
   if (group === 'Pan' && !/speed|time|fine|macro|contin|endless/i.test(name)) does = 'pan';
   else if (group === 'Tilt' && !/speed|time|fine|macro|contin|endless/i.test(name)) does = 'tilt';
@@ -209,7 +229,7 @@ function readQlc(file) {
   let top;
   try { top = child(xml(fs.readFileSync(file, 'utf8')), 'FixtureDefinition'); } catch (e) { return leave('cannot be read', `${key}: ${e.message}`); }
   if (!top) return leave('cannot be read', key);
-  const kind = textOf(top, 'Type'), type = ['Hazer', 'Smoke', 'Laser'].includes(kind) ? kind : null, made = new Map(children(top, 'Channel').map((c) => [c.at.Name, qlcChannel(c, type === 'Laser')]));
+  const kind = textOf(top, 'Type'), type = ['Hazer', 'Smoke', 'Laser'].includes(kind) ? kind : null, made = new Map(children(top, 'Channel').map((c) => [c.at.Name.trim(), qlcChannel(c, type === 'Laser')]));
   const modes = children(top, 'Mode').map((m) => {
     const list = [];
     for (const c of children(m, 'Channel')) list[Number(c.at.Number)] = c.text.trim();
