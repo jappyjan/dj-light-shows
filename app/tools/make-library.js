@@ -209,7 +209,7 @@ function qlcChannel(el, laser) {
   }
   const own = caps.filter((c) => /^Color(Double)?Macro$/.test(c.at.Preset ?? '') || coloursIn(c.text)).length, gobos = caps.filter((c) => /^Gobo/.test(c.at.Preset ?? '') || /gobo|pattern/i.test(c.text)).length, strobes = caps.filter((c) => /^(Strobe|Shutter|Pulse)/.test(c.at.Preset ?? '') || /strob/i.test(c.text)).length;
   const both = dimsAndFlashes(caps, group);
-  if (both) return { does: 'strobe', name, ranges: useful('strobe', both) };
+  if (both) return { does: 'strobe', name, ranges: useful('strobe', both), both: true };
   let does = 'other', kind = null;
   if (group === 'Pan' && !/speed|time|fine|macro|contin|endless/i.test(name)) does = 'pan';
   else if (group === 'Tilt' && !/speed|time|fine|macro|contin|endless/i.test(name)) does = 'tilt';
@@ -277,6 +277,8 @@ function shaped(m, type, name) {
     const twice = (l) => { const seen = new Set(); return l.some((c) => ['brightness', 'red', 'green', 'blue', 'strobe', 'pan', 'tilt'].includes(c.does) && (seen.has(c.does) || !seen.add(c.does))); };
     if (twice(list)) { const no = (c) => /(?:^|[^\d])(\d{1,3})(?!\d|\s*bit|\s*ch)/i.exec(c.name)?.[1] ?? null, split = list.map((c) => ({ ...c, part: no(c) && `Part ${Number(no(c))}` })), groups = Map.groupBy(split, (c) => c.part); if (groups.size > 1 && [...groups.values()].every((g) => !twice(g))) list = split.map((c) => (c.part ? { ...c, name: bare(c.name, String(no(c))) } : c)); }
   }
+  // Where nothing else makes it bright or dark, a channel that also flashes is its brightness. As a shutter it would always be open.
+  if (!list.some((c) => ['brightness', 'red', 'green', 'blue', 'white', 'amber', 'uv'].includes(c.does))) list = list.map((c) => (c.both ? { ...c, does: 'brightness', ranges: [] } : c));
   const groups = [...Map.groupBy(list, (c) => c.part ?? null)], order = groups.length > 1 ? [...groups.filter(([k]) => k), ...groups.filter(([k]) => !k)] : groups;
   const parts = order.map(([key, own]) => {
     const has = (d) => own.some((c) => c.does === d), seen = new Set(), mixes = has('red') && has('green') && has('blue');

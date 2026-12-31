@@ -20,7 +20,9 @@ test('a channel that dims in one range and flashes in another is a shutter, and 
   const find = (id, name) => channelsOf(id).find((c) => c.name === name), whats = (c) => [c.does, ...c.ranges.map((r) => r.what)];
   for (const [id, name] of [['qlc/Briteq/Briteq-LDP-Powerbar-12TC', 'Dimmer/Strobe'], ['qlc/Contest/Contest-MiniCube-6TCb', 'Dimmer/Strobe'], ['qlc/UKing/UKing-7x10W-Mini-Moving-Head', 'Off / Master Dimmer / Strobe / Open']]) assert.deepEqual(whats(find(id, name)), ['strobe', 'closed', 'level', 'strobe', 'open'], id);
   // The brightest value of this one is in the middle, and 255 flashes.
-  assert.deepEqual(whats(find('qlc/Ledj/Ledj-58-7Q5-RGBW', 'Master Dimmer/Strobe')), ['strobe', 'level', 'strobe']);
+  assert.deepEqual(whats(find('qlc/Showtec/Showtec-LED-Pixel-Track-Pro', 'Dimmer/Strobe')), ['strobe', 'level', 'strobe']);
+  // Without colours nothing else could make the light dark.
+  for (const [id, name] of [['qlc/Ledj/Ledj-Slimline-36-RGBA', 'Master dimmer 2'], ['qlc/Martin/Martin-MX-1', 'Dimmer, strobe, reset'], ['qlc/AVE/AVE-Cobra-Wash-200', 'Dimmer-Strobe 5ch']]) assert.equal(find(id, name).does, 'brightness', id);
   assert.equal(find('qlc/Chauvet/Chauvet-COLORado-2-Quad-Zoom', 'Dimmer Speed').does, 'other'); assert.equal(find('qlc/Chauvet/Chauvet-CORE-3x3', 'Dimmer Mode').does, 'other');
 });
 test('a channel with a space too many in its name is still known', () => {
