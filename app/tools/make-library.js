@@ -278,7 +278,10 @@ function shaped(m, type, name) {
     if (twice(list)) { const no = (c) => /(?:^|[^\d])(\d{1,3})(?!\d|\s*bit|\s*ch)/i.exec(c.name)?.[1] ?? null, split = list.map((c) => ({ ...c, part: no(c) && `Part ${Number(no(c))}` })), groups = Map.groupBy(split, (c) => c.part); if (groups.size > 1 && [...groups.values()].every((g) => !twice(g))) list = split.map((c) => (c.part ? { ...c, name: bare(c.name, String(no(c))) } : c)); }
   }
   // Where nothing else makes it bright or dark, a channel that also flashes is its brightness. As a shutter it would always be open.
-  if (!list.some((c) => ['brightness', 'red', 'green', 'blue', 'white', 'amber', 'uv'].includes(c.does))) list = list.map((c) => (c.both ? { ...c, does: 'brightness', ranges: [] } : c));
+  if (!list.some((c) => ['brightness', 'red', 'green', 'blue', 'white', 'amber', 'uv'].includes(c.does))) list = list.map((c) => {
+    // At 255 some do something else, such as a reset. Those stay a channel with values to choose, so that no look sends that.
+    return !c.both ? c : ['open', 'level', 'strobe'].includes(c.ranges.at(-1).what) ? { ...c, does: 'brightness', ranges: [] } : { ...c, does: 'other' };
+  });
   const groups = [...Map.groupBy(list, (c) => c.part ?? null)], order = groups.length > 1 ? [...groups.filter(([k]) => k), ...groups.filter(([k]) => !k)] : groups;
   const parts = order.map(([key, own]) => {
     const has = (d) => own.some((c) => c.does === d), seen = new Set(), mixes = has('red') && has('green') && has('blue');
