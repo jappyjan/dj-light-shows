@@ -1,7 +1,7 @@
 {
   "name": "dj-light-shows",
   "productName": "DJ Light Shows",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
