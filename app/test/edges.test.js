@@ -21,8 +21,7 @@ import { applyLights, emptySetup } from '../core/setup.js';
 import { copyItems, defaultStage, moveBy, newItem, partOffset } from '../core/stage.js';
 import { findParts } from '../core/structure.js';
 import { tracksOf, valueStates } from '../core/timeline.js';
-import { toldBy } from '../core/devices.js';
-import { demoLights, demoProject, light, madeUpSong, partyBar, setupWith } from './demo.js';
+import { demoLights, demoProject, light, madeUpSong, partyBar, setupWith, toldBy } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-edges-')); process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 const noise = (seed) => { const b = Buffer.alloc(4000, seed); b.writeUInt32BE(0xfffb9000, 0); return b; };

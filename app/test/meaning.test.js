@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { saysOf } from '../core/device.js';
-import { deviceOf, explain, lightFrom, shownDevice } from '../core/devices.js';
+import { lightFrom } from '../core/device.js';
+import { deviceOf, shownDevice } from '../core/devices.js';
 import { dmxAt, meaning } from '../core/dmx.js';
 import { hue, moment } from '../core/motion.js';
-import { pictureOf, rangesOf } from '../core/picture.js';
+import { explain, pictureOf, rangesOf } from '../core/picture.js';
 import { newProject, previewShow } from '../core/project.js';
 import { applyLights, emptySetup } from '../core/setup.js';
 import { drawnAs } from '../core/stage.js';
@@ -55,16 +56,17 @@ test('derbies: colour, strobe, and which way they turn', () => {
   }
 });
 test('pars mix their colours', () => {
-  for (const [name, at] of [['Par 1', 1], ['Par 2', 8]]) { assert.deepEqual(bar.see({ [at + 1]: 255 }, name).colour, GREEN); assert.equal(bar.see({ [at + 2]: 128 }, name).level.toFixed(2), '0.50'); assert.ok(bar.see({ [at + 5]: 255 }, name).level > 0); assert.equal(bar.see({ [at + 6]: 255 }, name).level, 0); assert.equal(bar.see({ [at + 6]: 0 }, name).strobe, 0); both(1, 250, (v) => assert.ok(bar.see({ [at + 6]: v }, name).strobe > 0)); }
+  for (const [name, at] of [['Par 1', 1], ['Par 2', 8]]) { assert.deepEqual(bar.see({ [at + 1]: 255 }, name).colour, GREEN); assert.equal(bar.see({ [at + 2]: 128 }, name).level.toFixed(2), '0.50'); assert.ok(bar.see({ [at + 5]: 255 }, name).level > 0); assert.equal(bar.see({ [at + 6]: 255 }, name).level, 0); assert.equal(bar.see({ [at + 6]: 0 }, name).strobe, 0); for (const v of [1, 250, 251, 255]) assert.ok(bar.see({ [at + 6]: v }, name).strobe > 0, String(v)); }
 });
 test('the flash is as bright as the brightest of its four lamps', () => {
   assert.equal(bar.see({ 28: 128, 30: 255, 27: 3 }, 'Flash').level, 1); assert.equal(bar.see({ 28: 51 }, 'Flash').level, 0.2); assert.deepEqual(bar.see({ 28: 51 }, 'Flash').colour, WHITE); assert.equal(bar.see({ 31: 200 }, 'Flash').level, 0);
-  assert.ok(bar.see({ 28: 255, 31: 200 }, 'Flash').strobe > 0); assert.equal(drawnAs(bar.l, bar.part('Flash'), bar.k.means), 'lamp');
+  assert.equal(bar.see({ 28: 255 }, 'Flash').strobe, 0); for (const v of [1, 250, 251, 255]) assert.ok(bar.see({ 28: 255, 31: v }, 'Flash').strobe > 0, String(v)); assert.equal(drawnAs(bar.l, bar.part('Flash'), bar.k.means), 'lamp');
 });
 test('the laser is only on when its colour is', () => {
   both(0, 5, (v) => assert.equal(bar.see({ 32: v, 33: 255, 34: 200 }, 'Laser').laser, 0)); assert.equal(bar.see({ 34: 200 }, 'Laser').level, 0);
   for (const [a, z, list] of [[6, 41, [RED]], [42, 77, [GREEN]], [78, 113, [BLUE]], [114, 149, [RED, GREEN]], [150, 185, [RED, BLUE]], [186, 221, [GREEN, BLUE]], [222, 255, [RED, GREEN, BLUE]]]) both(a, z, (v) => { const s = bar.see({ 32: v }, 'Laser'); assert.equal(s.laser, 1); assert.deepEqual(s.colours ?? [s.colour], list); });
-  assert.ok(bar.see({ 32: 10, 34: 200 }, 'Laser').turn < 0); assert.ok(bar.see({ 32: 10, 33: 200 }, 'Laser').strobe > 0);
+  for (const v of [0, 128]) assert.equal(bar.see({ 32: 10, 34: v }, 'Laser').turn, undefined); both(1, 127, (v) => assert.ok(bar.see({ 32: 10, 34: v }, 'Laser').turn > 0)); both(129, 255, (v) => assert.ok(bar.see({ 32: 10, 34: v }, 'Laser').turn < 0));
+  assert.equal(bar.see({ 32: 10, 33: 0 }, 'Laser').strobe, 0); both(1, 255, (v) => assert.ok(bar.see({ 32: 10, 33: v }, 'Laser').strobe > 0));
   // Without a device it stays as it was.
   assert.ok(meaning(Uint8Array.of(0, 0, 200), [light(3, 'x', 0, ['laser', 'laser', 'laser'])]).get(3).laser > 0.7);
 });
@@ -74,6 +76,11 @@ test('a colour macro takes the place of red, green and blue', () => {
   both(16, 26, (v) => assert.deepEqual(see(v).colour, GREEN)); both(71, 80, (v) => assert.deepEqual(see(v, { 3: 0 }).colour, WHITE)); assert.equal(see(20, { 3: 0 }).level, 1); assert.equal(see(20, { 1: 0 }).level, 0);
   for (const v of [81, 150, 151, 220, 221, 255]) assert.ok(see(v).cycle, String(v));
   assert.equal(see(0, { 2: 0 }).strobe, 0); assert.ok(see(0, { 2: 1 }).strobe > 0);
+});
+test('a lamp with nothing but a channel that dims and flashes is as bright as that says', () => {
+  const alone = { id: 3, name: 'x', address: 0, size: 1, parts: [{ row: 3, name: 'x', channels: [{ at: 0, does: 'strobe', name: 's' }] }] };
+  const means = { '3/known': [], '3/0': [{ from: 0, to: 128, what: 'level', speed: 1 }, { from: 129, to: 255, what: 'strobe', speed: 1 }] }, see = (v) => meaning(Uint8Array.of(v), [alone], means).get(3);
+  assert.equal(see(0).level, 0); assert.equal(see(128).level, 1); assert.equal(see(64).level, 0.5); assert.equal(see(128).strobe, 0); assert.equal(see(200).level, 1); assert.ok(see(200).strobe > 0);
 });
 test('WLED says which preset it is', () => {
   const w = rig(WLED, 2), see = (v) => w.see({ 1: 128, 2: v }, 'Test');
@@ -97,7 +104,7 @@ test('what is sent does not depend on a device that is only recognised, and unkn
   // This light is new and made by hand, so nothing about it may come from the device that somebody chose for it.
   const chosen = { [l.id]: { id: GIG, mode: '52 channels (EU)' } }, setup = applyLights(emptySetup(P.id, 'x'), lights, P.id);
   assert.deepEqual(values(chosen), values(undefined)); assert.deepEqual(applyLights(emptySetup(P.id, 'x'), lights, P.id, chosen), setup);
-  const k = explain(setup, lights, chosen); assert.equal(k.devices[l.id].own, true); assert.equal(k.devices[60], undefined); assert.ok(!Object.keys(k.means).some((x) => x.startsWith('60/')));
+  const k = explain(setup, lights, chosen); assert.ok(k.devices[l.id]); assert.equal(k.devices[60], undefined); assert.ok(!Object.keys(k.means).some((x) => x.startsWith('60/')));
   assert.deepEqual(explain(setup, lights, { [l.id]: { id: null } }).means, {}); assert.deepEqual(explain(setup, lights, { [l.id]: { id: 'not there', mode: 'x' } }).devices, {});
   assert.equal(shownDevice(GIG, l).modes.filter((m) => m.fits).length, 1);
 });

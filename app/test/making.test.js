@@ -6,21 +6,23 @@ import path from 'node:path';
 import test from 'node:test';
 import { channelGroups, groupName, says } from '../core/channels.js';
 import { calledBy, choices, firstValue, lightFrom, valueFor } from '../core/device.js';
-import { deviceOf, explain, madeFor, recognise, searchDevices, shownDevice, useMine } from '../core/devices.js';
+import { deviceOf, madeFor, recognise, searchDevices, shownDevice, useMine } from '../core/devices.js';
 import { meaning } from '../core/dmx.js';
 import { asLight, copyMode, copyOf, copyPart, copyRun, deviceFromLight, movePart, newDevice, newMode, nextRange, patch, removePart, resize, rowsOf, setDoes, setFine, setWhat, toPart, tryValues, wrongRanges } from '../core/making.js';
 import { cleaned, Mine } from '../core/mine.js';
+import { explain } from '../core/picture.js';
 import { applyLights, describe, emptySetup } from '../core/setup.js';
 import { tracksOf } from '../core/timeline.js';
 import { openPlace, savePlace } from '../core/location.js';
 import { newProject } from '../core/project.js';
 import { backups } from '../core/saving.js';
 import { OWN } from '../library/own.js';
+import { png } from './demo.js';
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, PROJECT = '00000000-0000-4000-8000-00000000AAAA', temps = [], temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-mine-')); temps.push(d); return d; };
 process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 const simple = (n = 1, name = 'Starfall') => { const d = newDevice(id(n), { name, size: 5 }); d.modes[0] = ['brightness', 'red', 'green', 'blue', 'strobe'].reduce((m, does, at) => setDoes(m, at, does), d.modes[0]); return d; };
-const DOT = 'data:image/png;base64,iVBORw0KGgo=';
+const DOT = png(200);
 
 test('a simple light needs a name and what its channels do', () => {
   const d = cleaned(simple()); assert.deepEqual(d.modes[0].parts[0].channels.map((c) => [c.at, c.does, c.name]), [[0, 'brightness', 'Brightness'], [1, 'red', 'Red'], [2, 'green', 'Green'], [3, 'blue', 'Blue'], [4, 'strobe', 'Strobe']]); assert.equal(d.modes[0].name, '5 channels');

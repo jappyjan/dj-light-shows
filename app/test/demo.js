@@ -3,12 +3,17 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readScript, writeScript } from '../../poc/src/script.js';
+import { joined } from '../core/device.js';
 import { exportTo, newProject, openBase } from '../core/project.js';
 import { addCues, applyLights, mainVenue } from '../core/setup.js';
 import { writeSetup } from '../core/setup-format.js';
 import { endingFor } from '../core/show.js';
 import { forStick } from '../core/mp3.js';
 
+/** The start of a PNG that says how large it is. */
+export const png = (size, more = 0) => { const b = Buffer.alloc(33 + more); b.write('\x89PNG\r\n\x1a\n', 'latin1'); b.writeUInt32BE(13, 8); b.write('IHDR', 12, 'latin1'); b.writeUInt32BE(size, 16); b.writeUInt32BE(size, 20); return `data:image/png;base64,${b.toString('base64')}`; };
+/** The ranges of a project in the words of the library, as the picture needs them. */
+export const toldBy = (ranges) => Object.fromEntries(Object.entries(ranges).map(([k, r]) => [k, joined(r)]));
 /** Writes an MP3 with a steady beat. Needs ffmpeg. */
 export function demoSong(file, { bpm = 124, first = 250, seconds = 96, note = 55, title, artist = 'Demo Band' }) {
   const rate = 44100, data = new Int16Array(rate * seconds), beat = 60 / bpm;

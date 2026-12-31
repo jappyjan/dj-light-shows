@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { follow } from '../core/changes.js';
+import { dropChannel, follow } from '../core/changes.js';
 import { channelGroups, says } from '../core/channels.js';
 import { copyLight } from '../core/copies.js';
 import { dmxAt, meaning } from '../core/dmx.js';
@@ -16,7 +16,7 @@ import { backups } from '../core/saving.js';
 import { readSetup, writeSetup } from '../core/setup-format.js';
 import { copyPlaces, defaultStage, freePlaces, moveBy, onStage, setPlace, widened, widthOf } from '../core/stage.js';
 import { checkBlocks, tracksOf } from '../core/timeline.js';
-import { checkedWired, copyWired, dimmable, dropChannel, fitWired, namedTracks, setKind, wireLevel, wireFrom, wireSays, wireValue, WIRES } from '../core/wired.js';
+import { checkedWired, copyWired, dimmable, fitWired, namedTracks, setKind, wireLevel, wireFrom, wireSays, wireValue, WIRES } from '../core/wired.js';
 import { demoLights, light, partyBar } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-wired-'));
