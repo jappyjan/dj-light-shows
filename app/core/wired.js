@@ -20,6 +20,8 @@ export const WIRES = {
   smoke: { name: 'Smoke machine', picture: 'hazer', most: 1 },
   other: { name: 'Something else', picture: 'thing', colour: '#7ee0a6', most: 1, dims: true },
 };
+/** What can be on a channel that looks turn on as a UV lamp. */
+export const LIT = ['lamp', 'spot', 'bar', 'uv', 'strobe'];
 export const SIZES = [[0.7, 'Small'], [1, 'Normal'], [1.5, 'Large']];
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), hit = (ranges, v) => ranges?.find((r) => r.from <= v && v <= r.to);
 
@@ -82,10 +84,10 @@ export function copyWired(wired, pairs) {
   for (const [l, c] of pairs) for (const r of relaysOf([l])) { const from = r.key, to = `${c.parts[l.parts.indexOf(r.part)].row}/${r.channel.at}`, w = wired?.[from]; if (!w) { if (r.uv) keys.push([from, to]); continue; } const names = Object.values(out).filter(isWired).map((x) => ({ name: x.name ?? '' })); out[to] = { ...w, ...(isWired(w) && w.name?.trim() ? { name: newNames(names, w.name.trim().replace(/ \d+$/, ''), 1)[0] } : {}) }; keys.push([from, to]); }
   return { wired: out, keys };
 }
-/** Only what belongs to a channel that is there. The same object when that is everything. */
+/** Only what belongs to a channel that is there, and nothing that a look must not start on a channel that looks turn on. The same object when that is everything. */
 export function fitWired(wired, lights) {
   if (!wired) return wired;
-  const there = new Set(lights.flatMap((l) => l.parts.flatMap((p) => p.channels.map((c) => `${p.row}/${c.at}`)))), list = Object.entries(wired), left = list.filter(([k]) => there.has(k));
+  const there = new Map(lights.flatMap((l) => l.parts.flatMap((p) => p.channels.map((c) => [`${p.row}/${c.at}`, c.does])))), list = Object.entries(wired), left = list.filter(([k, w]) => there.has(k) && (there.get(k) !== 'uv' || (!w.low && (w.kind === 'none' || LIT.includes(w.kind)))));
   return left.length === list.length ? wired : Object.fromEntries(left);
 }
 /** What came from a file, with only what this app knows in it. */

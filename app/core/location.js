@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsIn } from '../../poc/src/project.js';
-import { moveKeys } from './changes.js';
+import { follow, moveKeys } from './changes.js';
 import { madeFor } from './devices.js';
 import { DOES } from './lights.js';
 import { cleaned } from './mine.js';
@@ -96,7 +96,7 @@ function checked(doc, location) {
   const songs = doc.songs.filter((s) => ID.test(s?.guid)).map(({ file, mp3, ...s }) => { const at = typeof file === 'string' && /\.mp3$/i.test(file) && path.join(location, ...file.split('/')); return at && inside(location, at) ? { ...s, mp3: at } : s; });
   const devices = Object.fromEntries(entries(doc.devices).filter(([id, d]) => /^\d+$/.test(id) && d && typeof d === 'object').map(([id, { id: device, mode, from, like }]) => [id, { ...(typeof device === 'string' && typeof mode === 'string' ? { id: device, mode } : device === null ? { id: null } : {}), ...(typeof from?.id === 'string' && typeof from.mode === 'string' ? { from: { id: from.id, mode: from.mode, ...copyOf(from.made) } } : {}), ...(Number.isInteger(like) ? { like } : {}) }]));
   const { lights, stages, positions, ...rest } = doc;
-  return { ...rest, songs, ...(lists(lights).length && lights.every(isLight) ? { lights } : {}), ...(stages ? { stages: stagesIn(stages) } : {}), ...(Array.isArray(positions) ? { positions } : {}), ...(doc.devices ? { devices } : {}), ...(doc.wired ? { wired: checkedWired(doc.wired) } : {}), shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))) };
+  return { ...rest, songs, ...(lists(lights).length && lights.every(isLight) ? { lights } : {}), ...(stages ? { stages: stagesIn(stages) } : {}), ...(Array.isArray(positions) ? { positions: positions.filter((p) => p && typeof p === 'object' && typeof p.name === 'string') } : {}), ...(doc.devices ? { devices } : {}), ...(doc.wired ? { wired: checkedWired(doc.wired) } : {}), shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))).map((s) => ({ ...s, blocks: s.blocks.filter((b) => typeof b?.track === 'string' && all(b, 'from', 'to')), ...(s.parts ? { parts: lists(s.parts).filter((p) => all(p, 'from', 'to')) } : {}) })) };
 }
 
 /**
@@ -135,6 +135,10 @@ export function openPlace(dir, location, { before = null, old = null } = {}) {
     if (moved.size) { Object.assign(doc, moveKeys(doc, (k) => (moved.has(k) ? moved.get(k) : k))); doc.shows = doc.shows.map((s) => ({ ...s, blocks: s.blocks.filter((b) => b.track !== 'gone') })); }
     Object.assign(doc, { lights, ...(doc.devices ? { devices: Object.fromEntries(Object.entries(doc.devices).filter(([id]) => fresh.lights.some((l) => String(l.id) === id))) } : {}), ...(doc.wired ? { wired: fitWired(doc.wired, fresh.lights) } : {}), positions: joined(fresh.positions, doc.positions) });
     notes.push('The lights were changed outside this app. You see them as they are in the project');
+    // Blocks on a light or channel that is not there any more would keep the show from being saved.
+    const { doc: left, lost } = follow(doc, { ...doc, lights: null }, null);
+    Object.assign(doc, left);
+    if (lost) notes.push(`${lost === 1 ? 'One block' : `${lost} blocks`} went with lights or channels that are gone`);
     if (check.length) notes.push(`Check what is connected to ${check.map((n) => `“${n}”`).join(' and ')}`);
   }
   // A number that the project uses is never given to another light.

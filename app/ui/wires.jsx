@@ -2,14 +2,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { DOES } from '../core/lights.js';
 import { RISKY } from '../core/timeline.js';
-import { dimmable, isWired, relaysOf, setKind, SIZES, wireAt, wireFrom, wireName, WIRES } from '../core/wired.js';
+import { dimmable, isWired, LIT, relaysOf, setKind, SIZES, wireAt, wireFrom, wireName, WIRES } from '../core/wired.js';
 import { css, PALETTE } from './looks.jsx';
 import { Choice, count, Display, Exact, Fixed, Icon, NumberField, TextField, Top } from './parts.jsx';
 import { Fixture } from './picture.jsx';
 
 const picture = (w) => (isWired(w) ? WIRES[w.kind].picture : 'empty'), colour = (w) => ({ '--c': w?.kind === 'uv' ? css('uv') : w?.colour ?? WIRES[w?.kind]?.colour });
-/** What can be on a channel that looks turn on as a UV lamp. */
-const LIT = ['lamp', 'spot', 'bar', 'uv', 'strobe'];
 /** One channel in a list: what is on it, or that nobody said that yet. */
 function Row({ r, w, choose, chosen }) {
   const set = isWired(w), says = !w ? 'Say what is connected' : !set ? 'Nothing connected' : null;

@@ -108,7 +108,7 @@ that was moved or exchanged since stays as it is, and the app says which one.
 ## Safety
 
 Everything can be used, also hazers, smoke machines and lasers. They only run where you give them a block of their own, never because all
-other lights are on, and never because of a look or a pattern. The exception is a thing that you set to "Reversed": it is on by itself until a block turns it off, and the app
+other lights are on, and never because of a look or a pattern. The exception is a thing on a relay that is on at the value 0, because you set it to "Reversed" or its device says so: it is on by itself until a block turns it off, and the app
 says so before saving. In a show that SoundSwitch made they keep doing what they did there. Which lights are treated this way goes by what a
 channel does and by names such as "Hazer" or "Laser", so call things what they are. The app says before saving if one of them will run.
 For a first test unplug them anyway.

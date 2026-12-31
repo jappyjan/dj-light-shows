@@ -6,7 +6,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { dropChannel, follow } from '../core/changes.js';
 import { channelGroups, says } from '../core/channels.js';
-import { copyLight, nextRow } from '../core/copies.js';
+import { copyLight, nextRow, withFreeRows } from '../core/copies.js';
 import { joined, lightFrom } from '../core/device.js';
 import { deviceOf, recognise, useMine } from '../core/devices.js';
 import { dmxAt, meaning } from '../core/dmx.js';
@@ -20,7 +20,7 @@ import { addCues, applyLights, describe, emptySetup, mainVenue } from '../core/s
 import { readSetup, writeSetup } from '../core/setup-format.js';
 import { defaultStage, onStage, partOffset, widthOf } from '../core/stage.js';
 import { tracksOf } from '../core/timeline.js';
-import { checkedWired, namedTracks, setKind, wireSays, wireState, wireValue } from '../core/wired.js';
+import { checkedWired, fitWired, namedTracks, setKind, wireSays, wireState, wireValue } from '../core/wired.js';
 import { light, png } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-gaps-')); after(() => fs.rmSync(work, { recursive: true, force: true }));
@@ -184,4 +184,27 @@ test('own devices: the newer one counts, two windows do not lose anything, and o
 });
 test('names of ranges that only differ in their direction say it, and those without a name get one', () => {
   const r = joined([], [{ from: 0, to: 9, name: 'Turn', what: 'turn', way: 1 }, { from: 10, to: 19, name: 'Turn', what: 'turn', way: -1 }, { from: 20, to: 29, name: '', what: 'gobo' }]); assert.deepEqual(r.map((x) => x.name), ['Turn, clockwise', 'Turn, counterclockwise', 'Pattern']);
+});
+test('a relay that its device calls on at 0 is on by itself, and one that is reversed on top is not', () => {
+  const ranges = { '6/0': [{ from: 0, to: 127, name: 'On', what: 'other' }, { from: 128, to: 255, name: 'Off', what: 'other' }] }, by = (low) => alwaysOn(namedTracks(tracksOf([box]), { '6/0': { kind: 'smoke', name: 'Fog', ...(low ? { low } : {}) } }, ranges)); assert.deepEqual([by(false), by(true)], [['Fog'], []]);
+  const tracks = namedTracks(tracksOf([box]), { '6/0': { kind: 'smoke', name: 'Fog' } }); assert.deepEqual([0, 255].map((value) => starts({ blocks: [], parts: [{ own: { '6/0': { move: 'on', value } } }] }, tracks)), [[], ['Fog']]);
+});
+test('a smoke machine does not stay on a channel that looks turn on', () => {
+  const uv = light(6, 'Box', 100, ['uv', 'relay']), lamp = { kind: 'lamp', name: 'A' }; assert.deepEqual(fitWired({ '6/0': { kind: 'smoke' }, '6/1': { kind: 'smoke' } }, [uv]), { '6/1': { kind: 'smoke' } }); assert.deepEqual(fitWired({ '6/0': { ...lamp, low: true } }, [uv]), {}); const fine = { '6/0': lamp }; assert.equal(fitWired(fine, [uv]), fine);
+});
+test('a device that is changed here is newer than the one it was, also when that came from a clock that is ahead', () => {
+  const m = new Mine(path.join(work, 'clock.json')), d = own(7, [['red']]), later = Date.now() + 3600000; m.take([{ ...d, changed: later }]); assert.ok(m.keep({ ...d, name: 'Mine now' }).changed > later); assert.equal(m.take([{ ...d, changed: later }]), 0);
+});
+test('new lights get other numbers when a redo brought theirs back', () => {
+  const a = light(3, 'A', 0, ['red']), b = light(3, 'B', 9, ['red']), c = light(4, 'C', 10, ['red']), r = withFreeRows([b, c], { 3: { x: 1 }, 4: { x: 2 } }, [a], 3); assert.deepEqual([r.lights.map((l) => [l.id, l.parts[0].row, l.name]), r.places], [[[4, 4, 'B'], [5, 5, 'C']], { 4: { x: 1 }, 5: { x: 2 } }]); assert.deepEqual(withFreeRows([c], {}, [a], 3).lights, [c]);
+});
+test('switches of SoundSwitch stay on their relay when one before it is removed', () => {
+  const three = light(6, 'Box', 100, ['relay', 'relay', 'relay']), f = applyLights(empty(), [three], 'x'), of = (s) => mainVenue(s).profiles[0].modes[0].cells[0].attributes.map((a) => [a.name, a.type]), was = of(f), less = dropChannel({ lights: [three], stages: [], shows: [] }, 6, 0).lights;
+  assert.deepEqual(of(applyLights(f, less, 'x')), was.slice(1)); const more = { ...three, size: 4, parts: [{ ...three.parts[0], channels: [...three.parts[0].channels, { at: 3, does: 'relay', name: 'New' }] }] }; assert.deepEqual(of(applyLights(f, [more], 'x')).slice(0, 3), was);
+});
+test('damaged blocks, parts and positions are left out, and blocks on a light that another program removed do not stop a save', () => {
+  const p = put({ ...newProject('Gone', 'gone'), lights: [box, light(20, 'Par', 0, ['brightness', 'red', 'green', 'blue'])], nextId: 30 }, 'gone'), up = path.join(p.stick, 'SoundSwitch'), file = path.join(up, 'Gone.djlights/project.json'), setup = path.join(p.dir, 'SoundSwitchVenues.bin'); let o = openPlace(p.dir, p.stick);
+  p.save(o, { ...o.doc, shows: [{ id: 's', name: 's', song: null, parts: [{ from: 0, to: 4 }], blocks: [{ id: '1', track: '20', from: 0, to: 4, move: 'on' }, { id: '2', track: '6/1', from: 0, to: 4 }] }] }); const was = fs.readFileSync(file, 'utf8'), open = (go) => { const j = JSON.parse(was); go(j.doc); fs.writeFileSync(file, JSON.stringify(j)); return openPlace(p.dir, p.stick).doc; };
+  const s = open((d) => { d.shows[0].blocks.push(null, { id: '3', from: 0, to: 1 }); d.shows[0].parts.push(null); d.positions.push(null); }); assert.deepEqual([s.shows[0].blocks.map((b) => b.id), s.shows[0].parts.length, s.positions.length], [['1', '2'], 1, o.doc.positions.length]); assert.deepEqual(open((d) => { d.shows[0].parts = 5; }).shows[0].parts, []);
+  fs.writeFileSync(file, was); fs.writeFileSync(setup, writeSetup(applyLights(readSetup(fs.readFileSync(setup)), [box], 'x'))); o = openPlace(p.dir, p.stick); assert.deepEqual([o.doc.lights.map((l) => l.id), o.doc.shows[0].blocks.map((b) => b.id)], [[6], ['2']]); assert.ok(o.notes.some((n) => /^One block went with/.test(n)));
 });

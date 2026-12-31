@@ -49,7 +49,11 @@ export class Mine {
   #set(devices) { fs.writeFileSync(`${this.#file}.new`, JSON.stringify({ format: FORMAT, devices })); fs.renameSync(`${this.#file}.new`, this.#file); this.#use(devices); }
   #put(list) { this.#set(list.reduce((all, d) => { const at = all.findIndex((x) => x.id === d.id); return at < 0 ? [...all, d] : all.with(at, d); }, this.#devices)); }
   /** Adds a device, or puts it in the place of the one with the same ID. */
-  keep(device) { const d = { ...cleaned(device), changed: Date.now() }; this.#read(); this.#put([d]); return d; }
+  keep(device) {
+    const d = cleaned(device); this.#read();
+    // Later than the one before it, also when that came from a Mac whose clock is ahead.
+    d.changed = Math.max(Date.now(), (this.#devices.find((x) => x.id === d.id)?.changed ?? 0) + 1); this.#put([d]); return d;
+  }
   drop(id) { this.#read(); this.#set(this.#devices.filter((d) => d.id !== id)); }
   /** Takes in what came with a project: what is not here yet, and what was changed later than the one here. Gives how many. */
   take(devices) {

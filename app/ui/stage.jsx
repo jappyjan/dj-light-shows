@@ -1,6 +1,6 @@
 // Lights and room: what lights there are, where they are, and everything else on the stage.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { clashes, copyLight, freeChannels, howMany, newNames, nextRow, renamed } from '../core/copies.js';
+import { clashes, copyLight, freeChannels, howMany, newNames, nextRow, renamed, withFreeRows } from '../core/copies.js';
 import { dropChannel } from '../core/changes.js';
 import { lightFrom } from '../core/device.js';
 import { alwaysOn, LOOKS } from '../core/looks.js';
@@ -137,7 +137,7 @@ export function Stage({ doc, placed, known, change, say, stages, stage, setStage
     setDraft({ ...draft, places: { ...draft.places, [next.id]: made }, placed: [...draft.placed, next.id] });
   };
   const finish = (given = draft) => {
-    const { lights: made, places, from } = given, missing = onStage(made).filter((l) => !places[l.id]);
+    const { from } = given, { lights: made, places } = withFreeRows(given.lights, given.places, doc.lights, doc.nextId), missing = onStage(made).filter((l) => !places[l.id]);
     change((d) => { const list = d.stages.length ? d.stages : [stage]; return { ...d, // While they were placed, an undo can have set the counter back.
       nextId: nextRow(made, d.nextId), ...(from ? { devices: { ...d.devices, ...Object.fromEntries(made.map((l) => [l.id, { from }])) } } : {}), lights: [...d.lights, ...made], stages: list.map((s) => { if (s.id !== stage.id) return s; const some = { ...s, places: { ...s.places, ...places } }; return { ...some, places: { ...some.places, ...freePlaces(some, missing, onStage([...d.lights, ...made], d.wired)) } }; }) }; });
     // Only relays: there is nothing to see yet, so the next thing is to say what is connected.
@@ -257,7 +257,7 @@ function Light({ light, doc, known, say, change, choose, setDevice, setLight, st
     {wrong.map((w) => <p key={w.text} className="wrong" role="alert">{w.text}</p>)}{other && <button onClick={free}>Find a free number</button>}
     <TextField label="Name" value={light.name} onChange={(name) => setLight(light.id, (l) => renamed(l, name), 'name')} />
     <NumberField label="Number on the light" className="red" value={light.address + 1} min={1} max={LIMITS.channels - light.size + 1} onChange={(n) => setLight(light.id, (l) => ({ ...l, address: n - 1 }), 'address')} />
-    {risky.length > 0 && <p className="soft">{light.parts.length > risky.length ? `${risky.map((p) => p.name.replace(` - ${light.name}`, '')).join(', ')}: only` : 'Only'} runs where you give it a block.{always.length ? ` ${always.join(', ')} ${always.length === 1 ? 'is' : 'are'} reversed: on by ${always.length === 1 ? 'itself' : 'themselves'}, except where a block turns ${always.length === 1 ? 'it' : 'them'} off.` : ''}</p>}
+    {risky.length > 0 && <p className="soft">{light.parts.length > risky.length ? `${risky.map((p) => p.name.replace(` - ${light.name}`, '')).join(', ')}: only` : 'Only'} runs where you give it a block.{always.length ? ` ${always.join(', ')} ${always.length === 1 ? 'is' : 'are'} on by ${always.length === 1 ? 'itself' : 'themselves'}, except where a block turns ${always.length === 1 ? 'it' : 'them'} off.` : ''}</p>}
     <Device {...{ light, known, chosen: doc.devices?.[light.id], lights: doc.lights, set: (is) => setDevice(light.id, is), say }} />
     <Connections {...{ light, wired: doc.wired, choose, known: known.devices[light.id], box: () => setLight(light.id, (l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, channels: p.channels.map((c, i) => ({ ...c, does: 'relay', name: isPlain(c.name) ? named('relay', i, p.channels.map(() => 'relay')) : c.name })) })) })) }} />
     {place && <Fixed {...{ place, put, on: carrierOf(stage, place), off: () => setStage((s) => detach(s, light.id)) }} />}

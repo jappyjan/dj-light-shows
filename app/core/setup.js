@@ -113,7 +113,9 @@ function removeLight(v, l) {
 /** The channels of one part in SoundSwitch's terms. `old` are the channels it had: what is known about their values is kept. */
 function attributes(channels, old = []) {
   // One with a number of its own is there only once, so it is also found when it moved.
-  const kept = channels.map((c) => old.find((a) => a.channel === c.at && doesOf(a, '') === c.does) ?? (DOES[c.does] ? old.find((a) => a.type === DOES[c.does]) : old.find((a) => a.channel === c.at && GENERAL.includes(a.type))));
+  // When there are fewer or more channels, one of the others is known by its name: SoundSwitch's own switches go by its type, not by its place.
+  const general = (l) => l.filter((a) => GENERAL.includes(a.type)), single = (l, name) => l.filter((x) => x.name === name).length === 1, moved = old.length === channels.length ? new Map() : new Map(channels.flatMap((c) => { const a = !DOES[c.does] && single(channels, c.name) && single(old, c.name) && general(old).find((x) => x.name === c.name); return a ? [[c, a]] : []; })), taken = new Set(moved.values());
+  const kept = channels.map((c) => moved.get(c) ?? old.find((a) => a.channel === c.at && !taken.has(a) && doesOf(a, '') === c.does) ?? (DOES[c.does] ? old.find((a) => a.type === DOES[c.does]) : old.find((a) => a.channel === c.at && !taken.has(a) && GENERAL.includes(a.type))));
   const free = GENERAL.filter((t) => !kept.some((a) => a?.type === t));
   return channels.map((c, i) => (kept[i] ? { ...kept[i], name: c.name, channel: c.at, fine: c.fine ?? c.at } : { type: DOES[c.does] ?? free.shift(), name: c.name, channel: c.at, fine: c.fine ?? c.at, ranges: [] }));
 }

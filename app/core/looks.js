@@ -153,15 +153,15 @@ export const isEmpty = (show) => !show.from && !show.blocks.length && !(show.par
  * SoundSwitch recorded only counts where it was moved to another time or changed. A block that turns something off does not count.
  */
 export function starts(show, tracks, cues = []) {
-  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t])), off = (b) => { const t = risky.get(b.track); return t?.kind === 'relay' && (t.wire ? !wireLevel(t.wire, b.value ?? 255, t.ranges) : b.value === 0); }, sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
+  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t])), off = (b, id = b.track) => { const t = risky.get(id); return t?.kind === 'relay' && (t.wire ? !wireLevel(t.wire, b.value ?? 255, t.ranges) : b.value === 0); }, sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
   const ids = [
     ...show.blocks.flatMap((b) => (b.cue ? (b.was && b.was.from === b.from && String(b.was.cue) === String(b.cue) ? [] : b.cue).flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || off(b) || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
-    ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([, b]) => b.move !== 'off').map(([k]) => k)),
+    ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([k, b]) => b.move !== 'off' && !off(b, k)).map(([k]) => k)),
   ];
   return [...new Set(ids.filter((id) => risky.has(id)).map((id) => trackName(risky.get(id))))];
 }
-/** What is on by itself, because its relay is on when the value is low. Only a block turns it off. */
-export const alwaysOn = (tracks) => tracks.filter((t) => t.kind === 'relay' && t.wire?.low).map(trackName);
+/** What is on by itself, because its relay is on at the value 0. Only a block turns it off. */
+export const alwaysOn = (tracks) => tracks.filter((t) => t.kind === 'relay' && t.wire && wireLevel(t.wire, 0, t.ranges) > 0).map(trackName);
 
 // --- Changing blocks -----------------------------------------------------------------------------------------------------------
 

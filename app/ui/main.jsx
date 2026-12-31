@@ -75,7 +75,7 @@ function App() {
   /** Hazers, lasers and so on that will run, as one short line. */
   const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks, box.current.about.cues)))];
   /** Things that are on without a block, as a sentence. */
-  const always = () => { const all = alwaysOn(tracks); return all.length ? ` Reversed, so on by ${all.length === 1 ? 'itself' : 'themselves'} except where a block turns ${all.length === 1 ? 'it' : 'them'} off: ${all.join(', ')}.` : ''; };
+  const always = () => { const all = alwaysOn(tracks); return all.length ? ` On by ${all.length === 1 ? 'itself' : 'themselves'} except where a block turns ${all.length === 1 ? 'it' : 'them'} off: ${all.join(', ')}.` : ''; };
 
   /** Writes into the location. Gives true when everything is saved. */
   const save = async ({ go = null } = {}) => {
