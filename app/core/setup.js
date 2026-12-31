@@ -2,7 +2,7 @@
 // `describe` makes that from a light setup, `applyLights` puts a changed list back. A new project starts from `emptySetup`, an opened
 // one from its own file. Both go through the same functions, and whatever is not touched here stays as it was.
 import { createHash } from 'node:crypto';
-import { KIND } from './device.js';
+import { fits, KIND } from './device.js';
 import { deviceOf, modeOf } from './devices.js';
 import { DOES, problems } from './lights.js';
 import { VALUES } from './timeline.js';
@@ -65,8 +65,8 @@ export function emptySetup(projectId, name) {
 }
 
 /** What a channel with only a general number does is no more than a guess from its name (see guess), so it is nothing that could be written. */
-const sameLight = (a, b) => { const said = (l) => JSON.stringify(l, (k, v) => (k === 'does' && !DOES[v] ? 'general' : v)); return said(a) === said(b); };
-const shape = (l) => l.parts.map((p) => p.channels.map(({ at, fine, does }) => [at, fine, does]));
+const said = (x) => JSON.stringify(x, (k, v) => (k === 'does' && !DOES[v] ? 'general' : v)), sameLight = (a, b) => said(a) === said(b);
+const shape = (l) => said(l.parts.map((p) => p.channels.map(({ at, fine, does }) => ({ at, fine, does }))));
 
 /**
  * A copy of the setup `f` in which the lights are those in `want`. Lights that did not change keep every byte. `devices` is that of the project
@@ -112,9 +112,10 @@ function removeLight(v, l) {
 
 /** The channels of one part in SoundSwitch's terms. `old` are the channels it had: what is known about their values is kept. */
 function attributes(channels, old = []) {
-  const kept = channels.map((c) => old.find((a) => a.channel === c.at && doesOf(a, '') === c.does) ?? old.find((a) => a.channel === c.at && !DOES[c.does] && GENERAL.includes(a.type)));
+  // One with a number of its own is there only once, so it is also found when it moved.
+  const kept = channels.map((c) => old.find((a) => a.channel === c.at && doesOf(a, '') === c.does) ?? (DOES[c.does] ? old.find((a) => a.type === DOES[c.does]) : old.find((a) => a.channel === c.at && GENERAL.includes(a.type))));
   const free = GENERAL.filter((t) => !kept.some((a) => a?.type === t));
-  return channels.map((c, i) => (kept[i] ? { ...kept[i], name: c.name } : { type: DOES[c.does] ?? free.shift(), name: c.name, channel: c.at, fine: c.fine ?? c.at, ranges: [] }));
+  return channels.map((c, i) => (kept[i] ? { ...kept[i], name: c.name, channel: c.at, fine: c.fine ?? c.at } : { type: DOES[c.does] ?? free.shift(), name: c.name, channel: c.at, fine: c.fine ?? c.at, ranges: [] }));
 }
 /** Every part has a brightness and a strobe value, also when the light has no channel for it. */
 function valuesOf(list) {
@@ -138,10 +139,13 @@ const kindOf = (list) => ([14, 15, 16].every((t) => list.some((a) => a.type === 
 /** The same for a light of the library: 4 more when it moves, 16 for smoke and haze. Seen in a real project. */
 const kindOfAll = (cells) => { const all = cells.flatMap((c) => c.attributes), has = (...types) => all.some((a) => types.includes(a.type)); return has(DOES.smoke) || (!has(1, 14, 15, 16, 87) && all.some((a) => guess(a.name, '') === 'hazer')) ? 16 : kindOf(cells[0].attributes) | (has(3, 4) ? 4 : 0); };
 
-/** What a device of the library is in SoundSwitch's terms. Only ranges that were seen in real projects are written: open, closed, strobe and wheel colours. */
-function profileFrom({ id: device, mode: called }, l, projectId, id) {
-  const d = deviceOf(device), mode = modeOf(device, called, l);
-  if (!mode || mode.parts.length !== l.parts.length || mode.size !== l.size) return null;
+/**
+ * What a device of the library is in SoundSwitch's terms. Only ranges that were seen in real projects are written: open, closed, strobe and wheel
+ * colours. `copy` is one that a person made as it was when the light was added, for when it is another one or gone by now.
+ */
+function profileFrom({ id: device, mode: called, made: copy }, l, projectId, id) {
+  const now = modeOf(device, called, l), same = now && (!copy || fits(l, now)), d = same ? deviceOf(device) : copy, mode = same ? now : copy?.modes[0];
+  if (!mode || mode.parts.length !== l.parts.length) return null;
   const wheels = [], range = (r, name, kind, argb = null) => ({ from: r.from, to: r.to, name, argb, kind }), cells = mode.parts.map((p, i) => ({
     name: p.name, flag: 0, attributes: attributes(p.channels).map((a, k) => {
       const { does, ranges } = p.channels[k], of = (what) => ranges.filter((r) => r.what === what);
@@ -163,10 +167,10 @@ function profileFrom({ id: device, mode: called }, l, projectId, id) {
 }
 
 /** `is` can say what it comes from: `from` is a device of the library, `like` a light of `first` that it is a copy of. `rows` are all that are taken. */
-function addLight(v, l, projectId, is = {}, first = null, rows = new Set()) {
-  const next = Math.max(1000, ...v.profiles.map((p) => p.id)) + 1, was = first && is.like !== undefined ? sourceOf(first, is.like) : null, like = was?.light.cells.length === l.parts.length ? was : null;
-  const made = !like && is.from ? profileFrom(is.from, l, projectId, next) : null, old = like?.profile ?? (made && (v.profiles.find((p) => p.guid === made.guid) ?? made)), mode = like?.light.mode ?? 0;
-  const cells = l.parts.map((p, i) => ({ name: `Cell ${i + 1}`, flag: 0, ...old?.modes[mode].cells[i], attributes: attributes(p.channels, old?.modes[mode].cells[i].attributes) }));
+function addLight(v, l, projectId, is, first, rows) {
+  const next = Math.max(1000, ...v.profiles.map((p) => p.id)) + 1, was = is.like !== undefined ? sourceOf(first, is.like) : null, like = was?.light.cells.length === l.parts.length ? was : null;
+  const made = !like && is.from ? profileFrom(is.from, l, projectId, next) : null, old = like?.profile ?? (made && known(v, made, projectId, l.id)), mode = like?.light.mode ?? 0;
+  const cells = l.parts.map((p, i) => ({ ...(old?.modes[mode].cells[i] ?? { name: `Cell ${i + 1}`, flag: 0 }), attributes: attributes(p.channels, old?.modes[mode].cells[i].attributes) }));
   let profile = old;
   // Lights of one kind have one description. When something about this one was changed, it gets its own.
   if (!old || JSON.stringify(cells) !== JSON.stringify(old.modes[mode].cells)) {
@@ -190,6 +194,11 @@ function addLight(v, l, projectId, is = {}, first = null, rows = new Set()) {
   }
   v.nextRow = Math.max(v.nextRow, ...rowsIn(v).map((row) => row + 1));
 }
+/** The description of a device that is there already. Where somebody changed that for another light, this one gets its own. */
+function known(v, made, projectId, id) {
+  const there = v.profiles.find((p) => p.guid === made.guid), plain = (p) => JSON.stringify([p.modes[0].cells.map((c) => c.attributes.map((x) => [x.type, x.channel, x.fine, x.wheel ?? '', x.ranges])), p.wheels.map((w) => [w.name, w.ranges])]);
+  return !there ? made : plain(there) === plain(made) ? there : { ...made, guid: guidFrom(projectId, 'profile', id) };
+}
 /** Which light of `f` a new one is a copy of. A copy of a copy that is not saved yet goes back to the first. */
 function origin(f, devices, id) {
   for (let like = devices?.[id]?.like, seen = new Set(); like !== undefined && !seen.has(like); like = devices[like]?.like) { if (sourceOf(f, like)) return like; seen.add(like); }
@@ -208,7 +217,7 @@ function changeLight(f, v, was, l, projectId) {
   light.address = l.address;
   l.parts.forEach((p, i) => { tracks.find((t) => t.row === p.row).name = l.parts.length > 1 ? p.name : l.name; });
   if (l.parts.length > 1 && l.name !== was.name) { const g = findGroup(v.tracks, new Set(l.parts.map((p) => p.row))); if (g.label === g.name) g.label = l.name; g.name = l.name; }
-  if (JSON.stringify(l.parts.map((p) => p.channels)) === JSON.stringify(was.parts.map((p) => p.channels))) return;
+  if (said(l.parts.map((p) => p.channels)) === said(was.parts.map((p) => p.channels))) return;
 
   // Its channels changed. Other lights of the same make must not change with it, so then it gets a description of its own.
   const old = v.profiles.find((p) => p.guid === light.profile) ?? f.venues.flatMap((x) => x.profiles).find((p) => p.guid === light.profile);
@@ -221,7 +230,7 @@ function changeLight(f, v, was, l, projectId) {
     v.profiles.push(copy);
     light.profile = copy.guid; light.profileId = id;
   } else old.modes[light.mode] = next;
-  if (JSON.stringify(shape(l)) === JSON.stringify(shape(was))) return;
+  if (shape(l) === shape(was)) return;
   cells.forEach((c, i) => {
     const d = v.devices[at + i], types = d.values.map((id) => [v.values.find((x) => x.id === id).type, v.slots.find((x) => x.id === id).size]);
     if (JSON.stringify(types) === JSON.stringify(valuesOf(c.attributes).map((x) => [x.type, x.size]))) return;
@@ -231,13 +240,13 @@ function changeLight(f, v, was, l, projectId) {
   });
 }
 
-/** Adds things to switch, such as "relay 1 on", as attribute cues. `states` have a name and a list of { row, type, value }. Returns their places in the list. */
+/** Adds things to switch, such as "relay 1 on", as attribute cues. `states` have a name, `was`, the name that earlier versions gave them, and a list of { row, type, value }. Returns their places in the list. */
 export function addCues(f, states, projectId) {
-  const idOf = ({ name, values }) => guidFrom(projectId, 'cue', name, JSON.stringify(values)), have = f.cues.items.map((c) => c.guid);
+  const have = f.cues.items.map((c) => c.guid), idOf = ({ name, was = name, values }) => { const [id, old] = [name, was].map((n) => guidFrom(projectId, 'cue', n, JSON.stringify(values))); return !have.includes(id) && have.includes(old) ? old : id; };
   if (states.every((s) => have.includes(idOf(s)))) return { setup: f, places: states.map((s) => have.indexOf(idOf(s))) };
   f = structuredClone(f);
-  const { guid } = mainVenue(f), list = f.cues, places = states.map(({ name, values }) => {
-    const id = idOf({ name, values }), there = list.items.findIndex((c) => c.guid === id);
+  const { guid } = mainVenue(f), list = f.cues, places = states.map((s) => {
+    const { name, values } = s, id = idOf(s), there = list.items.findIndex((c) => c.guid === id);
     if (there >= 0) return there;
     list.items.push({ venues: [{ guid, values }], name, colour: 0xff3b82f6, guid: id });
     list.order.push(list.items.length - 1);
@@ -299,7 +308,8 @@ export function typeOf(setup, row, channel) {
 const relaySays = (value) => (!value ? 'off' : value === 0xffffffff ? 'on' : `${Math.round(value / 0x01010101 / 2.55)}%`);
 /** Writes the moments of valueStates() as cues. Gives the setup with those cues in it and { t, id } for the show. */
 export function valueCues(setup, moments, projectId) {
-  const cues = moments.map((m) => ({ t: m.t, key: m.key, name: m.values.map(({ track, value }) => `${track.name} ${track.kind === 'relay' ? relaySays(value) : Math.round(value / 0x01010101)}`).join(', ').slice(0, 60), values: m.values.map(({ track, value }) => ({ row: track.row, type: typeOf(setup, track.row, Number(track.id.split('/')[1])), value })).sort((a, b) => a.row - b.row || a.type - b.type) }));
+  const called = (m, relay) => m.values.map(({ track, value }) => `${track.name} ${track.kind === 'relay' ? relay(value) : Math.round(value / 0x01010101)}`).join(', ').slice(0, 60);
+  const cues = moments.map((m) => ({ t: m.t, key: m.key, name: called(m, relaySays), was: called(m, (v) => (v ? 'on' : 'off')), values: m.values.map(({ track, value }) => ({ row: track.row, type: typeOf(setup, track.row, Number(track.id.split('/')[1])), value })).sort((a, b) => a.row - b.row || a.type - b.type) }));
   const unique = [...new Map(cues.map((c) => [c.key, c])).values()], added = addCues(setup, unique, projectId), id = new Map(unique.map((c, i) => [c.key, added.setup.cues.items[added.places[i]].guid]));
   return { setup: added.setup, cues: cues.map((c) => ({ t: c.t, id: id.get(c.key) })) };
 }

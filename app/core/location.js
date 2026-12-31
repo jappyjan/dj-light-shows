@@ -9,13 +9,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsIn } from '../../poc/src/project.js';
+import { moveKeys } from './changes.js';
 import { madeFor } from './devices.js';
 import { DOES } from './lights.js';
+import { cleaned } from './mine.js';
 import { safeName } from './mp3.js';
 import { buildFiles, inside, openBase, openedProject, projectId, SETUP, slashes, SONGS, withPositions } from './project.js';
 import { hashOf, SaveError } from './saving.js';
 import { describe, describePositions, guidFrom } from './setup.js';
-import { fitStages, onStage } from './stage.js';
+import { fitStages, KINDS, onStage } from './stage.js';
 import { checkedWired, fitWired, isWired } from './wired.js';
 
 export const FORMAT = 1;
@@ -79,18 +81,41 @@ function look(base) {
   return seen;
 }
 
-/** The songs and shows in the app's own file. It can come from anywhere, so nothing in it may lead out of the location. */
+const all = (x, ...names) => names.every((n) => Number.isFinite(x?.[n])), lists = (x) => (Array.isArray(x) ? x : []), entries = (o) => Object.entries(o && typeof o === 'object' ? o : {});
+/** Whether the lights in the app's own file are any. When not, those of the project count. */
+const isLight = (l) => all(l, 'id', 'address', 'size') && typeof l.name === 'string' && lists(l.parts).length > 0 && l.parts.every((p) => all(p, 'row') && typeof p.name === 'string' && Array.isArray(p.channels) && p.channels.every((c) => all(c, 'at') && typeof c.name === 'string' && Object.hasOwn(DOES, c.does)));
+/** The stages without anything that cannot be drawn. */
+const stagesIn = (list) => lists(list).filter((s) => typeof s?.id === 'string' && typeof s.name === 'string').map((s) => ({
+  ...s, items: lists(s.items).filter((i) => typeof i?.id === 'string' && Object.hasOwn(KINDS, i.kind) && all(i, 'x', 'y', 'z', 'w', 'h', 'd', 'turn', 'lean')),
+  places: Object.fromEntries(entries(s.places).filter(([, p]) => all(p, 'x', 'y', 'z')).map(([k, p]) => [k, all(p.on, 's') && typeof p.on.item === 'string' ? p : { ...p, on: null }])),
+}));
+/** A device a person made, as it was when a light of it was added, or nothing when it is damaged. */
+const copyOf = (d) => { try { return d ? { made: cleaned(d) } : {}; } catch { return {}; } };
+/** What is in the app's own file. It can come from anywhere, so nothing in it may lead out of the location, and what is damaged is left out. */
 function checked(doc, location) {
   const songs = doc.songs.filter((s) => ID.test(s?.guid)).map(({ file, mp3, ...s }) => { const at = typeof file === 'string' && /\.mp3$/i.test(file) && path.join(location, ...file.split('/')); return at && inside(location, at) ? { ...s, mp3: at } : s; });
-  const devices = Object.fromEntries(Object.entries(doc.devices ?? {}).filter(([id, d]) => /^\d+$/.test(id) && d && typeof d === 'object').map(([id, { id: device, mode, from, like }]) => [id, { ...(typeof device === 'string' && typeof mode === 'string' ? { id: device, mode } : device === null ? { id: null } : {}), ...(typeof from?.id === 'string' && typeof from.mode === 'string' ? { from: { id: from.id, mode: from.mode } } : {}), ...(Number.isInteger(like) ? { like } : {}) }]));
-  return { ...doc, songs, ...(doc.devices ? { devices } : {}), ...(doc.wired ? { wired: checkedWired(doc.wired) } : {}), shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))) };
+  const devices = Object.fromEntries(entries(doc.devices).filter(([id, d]) => /^\d+$/.test(id) && d && typeof d === 'object').map(([id, { id: device, mode, from, like }]) => [id, { ...(typeof device === 'string' && typeof mode === 'string' ? { id: device, mode } : device === null ? { id: null } : {}), ...(typeof from?.id === 'string' && typeof from.mode === 'string' ? { from: { id: from.id, mode: from.mode, ...copyOf(from.made) } } : {}), ...(Number.isInteger(like) ? { like } : {}) }]));
+  const { lights, stages, positions, ...rest } = doc;
+  return { ...rest, songs, ...(lists(lights).length && lights.every(isLight) ? { lights } : {}), ...(stages ? { stages: stagesIn(stages) } : {}), ...(Array.isArray(positions) ? { positions } : {}), ...(doc.devices ? { devices } : {}), ...(doc.wired ? { wired: checkedWired(doc.wired) } : {}), shows: doc.shows.filter((s) => Array.isArray(s?.blocks) && (s.song == null || ID.test(s.song)) && (!s.from || (ID.test(s.from.guid) && /^[0-9a-f]{64}$/.test(s.from.hash)))) };
 }
 
-/** The lights as they are in the project. What a channel does that SoundSwitch has no number for is a guess there, so what somebody said about it in this app stays. */
+/**
+ * The lights as they are in the project now, where another program changed them: { lights, moved, check }. What a channel does that SoundSwitch
+ * has no number for is a guess there, so what somebody said about it in this app stays. A channel is known by its name: `moved` says where one
+ * is now, { "row/at": "row/at" or null }, and `check` names the lights where something is connected to another channel than before, or to none.
+ */
 function withSaid(fresh, ours, wired) {
-  const known = new Map((Array.isArray(ours) ? ours : []).flatMap((l) => (l?.parts ?? []).flatMap((p) => (p?.channels ?? []).map((c) => [`${p.row}/${c.at}`, c]))));
-  const does = (key, c) => { const was = known.get(key); return DOES[c.does] ? c.does : isWired(wired?.[key]) ? 'relay' : was?.name === c.name && was.does in DOES && !DOES[was.does] ? was.does : c.does; };
-  return fresh.map((l) => ({ ...l, parts: l.parts.map((p) => ({ ...p, channels: p.channels.map((c) => ({ ...c, does: does(`${p.row}/${c.at}`, c) })) })) }));
+  const old = new Map(ours.flatMap((l) => l.parts.map((p) => [p.row, p.channels]))), moved = new Map(), check = new Set(), once = (list, c) => list.filter((x) => x.name === c.name).length === 1;
+  const lights = fresh.map((l) => ({ ...l, parts: l.parts.map((p) => {
+    const was = old.get(p.row) ?? [], key = (c) => `${p.row}/${c.at}`, from = (c) => {
+      const here = was.find((x) => x.at === c.at), there = here?.name !== c.name && once(was, c) && once(p.channels, c) ? was.find((x) => x.name === c.name) : null;
+      // With a new name, and the old one nowhere: it was only called something else.
+      return there ?? (here && (here.name === c.name || !p.channels.some((x) => x.name === here.name)) ? here : null);
+    }, list = p.channels.map((c) => [c, from(c)]);
+    for (const x of was) { const now = list.find(([, y]) => y === x)?.[0]; if (now?.at === x.at) continue; moved.set(key(x), now ? key(now) : null); if (isWired(wired?.[key(x)])) check.add(l.name); }
+    return { ...p, channels: list.map(([c, x]) => (DOES[c.does] || !x ? c : x.name === c.name && !DOES[x.does] ? { ...c, does: x.does } : isWired(wired?.[key(x)]) ? { ...c, does: 'relay' } : c)) };
+  }) }));
+  return { lights, moved, check: [...check] };
 }
 /** The positions of the project, and after them those that were made in this app. */
 const joined = (fresh, ours = []) => [...fresh, ...ours.filter((p) => p.own && !fresh.some((x) => x.id === p.id))];
@@ -106,10 +131,14 @@ export function openPlace(dir, location, { before = null, old = null } = {}) {
   if (!own) return { doc: old ? { ...withPositions(old, base), version: 2, stages: old.stages ?? [], removed: old.removed ?? [], back: [], base: dir, name: base.name } : fresh, base, location, seen, key, notes, folder };
   const doc = { ...fresh, ...checked(own.doc, location), version: 2, base: dir, name: base.name, removed: [], back: [] };
   if (own.files?.[SETUP] !== seen[SETUP]) {
-    const lights = withSaid(fresh.lights, own.doc.lights, doc.wired);
-    Object.assign(doc, { lights, ...(doc.devices ? { devices: Object.fromEntries(Object.entries(doc.devices).filter(([id]) => fresh.lights.some((l) => String(l.id) === id))) } : {}), ...(doc.wired ? { wired: fitWired(doc.wired, fresh.lights) } : {}), nextId: Math.max(fresh.nextId, doc.nextId ?? 0), positions: joined(fresh.positions, doc.positions) });
+    const { lights, moved, check } = withSaid(fresh.lights, doc.lights, doc.wired);
+    if (moved.size) { Object.assign(doc, moveKeys(doc, (k) => (moved.has(k) ? moved.get(k) : k))); doc.shows = doc.shows.map((s) => ({ ...s, blocks: s.blocks.filter((b) => b.track !== 'gone') })); }
+    Object.assign(doc, { lights, ...(doc.devices ? { devices: Object.fromEntries(Object.entries(doc.devices).filter(([id]) => fresh.lights.some((l) => String(l.id) === id))) } : {}), ...(doc.wired ? { wired: fitWired(doc.wired, fresh.lights) } : {}), positions: joined(fresh.positions, doc.positions) });
     notes.push('The lights were changed outside this app. You see them as they are in the project');
+    if (check.length) notes.push(`Check what is connected to ${check.map((n) => `“${n}”`).join(' and ')}`);
   }
+  // A number that the project uses is never given to another light.
+  doc.nextId = Math.max(fresh.nextId, doc.nextId ?? 0);
   // What was saved by an earlier version can have a place for a relay box, which is not drawn any more.
   if (doc.stages?.length) doc.stages = fitStages(doc.stages, onStage(doc.lights, doc.wired));
   let away = 0;

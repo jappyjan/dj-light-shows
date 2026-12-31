@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
-import { deviceOf, explain, searchDevices, shownDevice } from '../core/devices.js';
+import { deviceOf, madeFor, searchDevices, shownDevice } from '../core/devices.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
 import { Mine } from '../core/mine.js';
 import { forStick, readTags } from '../core/mp3.js';
-import { pictureOf, rangesOf } from '../core/picture.js';
+import { explain, pictureOf, rangesOf } from '../core/picture.js';
 import { copyFolder, exportTo, inside, newProject, openShow, originalOf, previewShow, slashes, withPositions } from '../core/project.js';
 import { backups, hashOf, inWords, markOf, plainly, repairAll, SaveError } from '../core/saving.js';
 import { applyLights, describeCues, emptySetup } from '../core/setup.js';
@@ -38,6 +38,10 @@ const CUT = {
 /** The devices the person made, in the app's own folder. */
 let ownDevices = null;
 const shelf = () => (ownDevices ??= new Mine(path.join(own(), 'my-devices.json')));
+/** Takes in the devices that came with a project, but only those that its lights are. */
+const takeIn = (made, doc) => { const used = new Set(Object.values(doc.devices ?? {}).flatMap((x) => [x.id, x.from?.id])); shelf().take((Array.isArray(made) ? made : []).filter((d) => used.has(d?.id))); };
+/** Said once when the list could not be read. */
+const listLost = () => { const lost = shelf().damaged; shelf().damaged = false; return lost ? ['Something in the list of your own devices is damaged, and was put aside. Those that this project uses are here'] : []; };
 const tell = (what, value) => { if (window && !window.isDestroyed()) window.webContents.send(what, value); };
 const pick = async (options) => { const r = await dialog.showOpenDialog(window, options); return r.canceled ? null : r.filePaths; };
 const pickFolder = async (options) => (await pick({ properties: ['openDirectory', 'createDirectory'], ...options }))?.[0] ?? null;
@@ -51,7 +55,7 @@ function originalFile(from) {
   return fs.readFileSync(mine);
 }
 
-const keep = (doc, dirty) => { now.dirty = dirty; now.drop = false; now.name = doc.name; now.id = doc.id; writeJson(workFile(now.key), { format: 2, project: now.base?.id ?? null, name: doc.name, dir: now.dir, location: now.location, seen: now.seen, dirty, doc }); };
+const keep = (doc, dirty) => { now.dirty = dirty; now.drop = false; now.name = doc.name; now.id = doc.id; writeJson(workFile(now.key), { format: 2, project: now.base?.id ?? null, name: doc.name, dir: now.dir, location: now.location, seen: now.seen, dirty, made: madeFor(doc.devices), doc }); };
 const about = () => ({ location: now.location, saved: !!now.dir, cues: now.base ? describeCues(now.base.setup, now.id) : [] });
 
 /** Looks for the music in the location while the person is already working. What was found before is there until then. */
@@ -88,24 +92,26 @@ function use(dir, location, old = null, mended = null) {
   const o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old });
   letGo();
   adopt(o, cut);
-  const lost = shelf().damaged; shelf().damaged = false; shelf().take(o.made);
+  takeIn(o.made, o.doc);
   const work = readJson(workFile(o.key));
   // Bringing an old version's work along counts as not saved: it is only in the app so far.
-  const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null, dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
+  const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null;
+  if (mine) takeIn(mine.made, mine.doc);
+  const dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
   const doc = mine ? { ...withPositions(mine.doc, o.base), base: dir, name: o.base.name } : o.doc;
   now = { key: o.key, dir, location, base: o.base, seen: mine?.seen ?? o.seen, name: doc.name, dirty, beside: [o.folder] };
   keep(doc, dirty);
   settings({ last: o.key });
   look();
   const fine = !cut || cut === 'back' || cut === 'done', notes = mine ? [cut && fine ? 'The last save was cut off. Nothing is lost, your changes are still here' : 'Your unsaved changes are still here', ...(fine ? [] : [CUT[cut]])] : [...(cut ? [CUT[cut]] : []), ...o.notes];
-  if (lost) notes.push('The list of your own devices is damaged and was put aside. Those that this project uses are here');
+  notes.push(...listLost());
   return { doc, saved: dirty ? (mine ? o.doc : saved) : doc, dirty, about: about(), notes };
 }
 function useNew(doc, location = null, dirty = true) {
   letGo();
   now = { key: doc.id, dir: null, location, base: null, seen: null, name: doc.name, dirty };
   keep(doc, dirty); settings({ last: doc.id }); look();
-  return { doc, saved: null, dirty: true, about: about(), notes: [] };
+  return { doc, saved: null, dirty: true, about: about(), notes: listLost() };
 }
 /** What a person chose: one project is opened at once, several have to be chosen from, and where there is none a new one can be made. */
 function openFolder(folder) {
@@ -119,7 +125,7 @@ const legacyName = (key) => `${workFile(key).slice(0, -5)}.old`;
 function openWork(key) {
   const work = readJson(workFile(key));
   if (!work) throw new Error('This project is not there any more');
-  if (work.doc && !work.dir) return useNew(work.doc, work.location);
+  if (work.doc && !work.dir) { takeIn(work.made, work.doc); return useNew(work.doc, work.location); }
   if (work.doc) { const cut = mend(work.location), at = follow(work, key); return use(at?.base.dir ?? work.dir, work.location, null, cut); }
   // Made with the first version of the app.
   const r = work.base ? there(work.base) && use(work.base, lookAt(work.base).location, work) : useNew({ stages: [], removed: [], ...withPositions(work), version: 2 });

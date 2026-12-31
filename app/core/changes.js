@@ -1,5 +1,5 @@
 // What has to change along with a change in the project, whichever screen it was made on. Undo and redo go through here too.
-import { isEmpty } from './looks.js';
+import { isEmpty, isMove } from './looks.js';
 import { fitStages, onStage } from './stage.js';
 import { commonTracks, tracksOf } from './timeline.js';
 import { fitWired } from './wired.js';
@@ -20,9 +20,9 @@ export function follow(doc, before, saved) {
       const lasts = (id) => [...doc.lights, ...(saved?.lights ?? [])].some((l) => l.id === id), first = (id) => { for (let n = 0; id !== undefined && !lasts(id) && n < 100; n++) id = doc.devices[id]?.like; return id; };
       next = { ...next, devices: Object.fromEntries(Object.entries(there).map(([id, d]) => { if (d.like === undefined || lasts(d.like)) return [id, d]; const { like, ...rest } = d, to = first(like); return [id, to === undefined ? d : { ...rest, like: to }]; })) };
     }
-    const own = tracksOf(doc.lights), usable = new Set([...commonTracks(own, { main: true, cues: true }), ...own].map((t) => t.id).concat('all', 'main', own.map((t) => String(t.row)))), known = (k) => usable.has(k) || (k.endsWith('/move') && usable.has(`${k.slice(0, -5)}/shape`));
+    const own = tracksOf(doc.lights), usable = new Set([...commonTracks(own, { main: true, cues: true }), ...own].map((t) => t.id).concat('all', 'main')), movers = new Set(own.filter((t) => t.kind === 'position').map((t) => String(t.row))), known = (k) => usable.has(k) || (k.endsWith('/move') && usable.has(`${k.slice(0, -5)}/shape`));
     const shows = doc.shows.map((s) => {
-      const blocks = s.blocks.filter((b) => usable.has(b.track)), parts = s.parts?.map((p) => (Object.keys(p.own ?? {}).every(known) ? p : { ...p, own: Object.fromEntries(Object.entries(p.own).filter(([k]) => known(k))) }));
+      const blocks = s.blocks.filter((b) => usable.has(b.track) || (isMove(b) && movers.has(b.track))), parts = s.parts?.map((p) => (Object.keys(p.own ?? {}).every(known) ? p : { ...p, own: Object.fromEntries(Object.entries(p.own).filter(([k]) => known(k))) }));
       lost += s.blocks.length - blocks.length;
       return blocks.length === s.blocks.length && (!parts || parts.every((p, i) => p === s.parts[i])) ? s : { ...s, blocks, ...(parts ? { parts } : {}) };
     });
@@ -32,12 +32,28 @@ export function follow(doc, before, saved) {
   }
   // Every time, not only when the shows change: undo goes back to a project that was not saved then and does not know what is there now.
   if (saved) {
+    // A light that is in the location keeps its number, also after it was undone here. Another one must not get it.
+    if ((saved.nextId ?? 0) > (doc.nextId ?? 0)) next = { ...next, nextId: saved.nextId };
     const now = new Set(doc.shows.filter((s) => !isEmpty(s)).map((s) => s.song)), removed = next.removed ?? [], back = next.back ?? [], gone = saved.shows.filter((s) => s.song && !isEmpty(s) && !now.has(s.song) && !removed.includes(s.song));
     const ours = gone.filter((s) => !s.from).map((s) => s.song), theirs = gone.filter((s) => s.from && !back.some((f) => f.guid === s.from.guid)).map((s) => s.from);
     if (ours.length) next = { ...next, removed: [...removed, ...ours] };
     if (theirs.length) next = { ...next, back: [...back, ...theirs] };
   }
   return { doc: next, lost };
+}
+
+/** Everything that is said about channels ("row/at") under the keys that `to` gives, or null for one that is gone. A block of that is on "gone" then. */
+export function moveKeys(doc, to) {
+  const keys = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [to(k), v]).filter(([k]) => k !== null));
+  return {
+    ...doc, ...(doc.wired ? { wired: keys(doc.wired) } : {}), stages: doc.stages.map((s) => ({ ...s, places: keys(s.places) })),
+    shows: doc.shows.map((s) => ({ ...s, blocks: s.blocks.map((b) => { const track = to(b.track) ?? 'gone'; return track === b.track ? b : { ...b, track }; }), ...(s.parts ? { parts: s.parts.map((p) => (p.own ? { ...p, own: keys(p.own) } : p)) } : {}) })),
+  };
+}
+/** Takes a channel out of a light with one part. Those behind it move up, and what is connected to them, their places and their blocks go along. */
+export function dropChannel(doc, id, at) {
+  const light = doc.lights.find((l) => l.id === id), { row } = light.parts[0], less = (n) => (n > at ? n - 1 : n), to = (k) => { const m = new RegExp(`^${row}/(\\d+)$`).exec(k), n = m && Number(m[1]); return !m ? k : n === at ? null : `${row}/${less(n)}`; };
+  return { ...moveKeys(doc, to), lights: doc.lights.map((l) => (l === light ? { ...l, size: l.size - 1, parts: [{ ...l.parts[0], channels: l.parts[0].channels.filter((x) => x.at !== at).map((x) => ({ ...x, at: less(x.at), ...(x.fine === undefined ? {} : { fine: less(x.fine) }) })) }] } : l)) };
 }
 
 /**
