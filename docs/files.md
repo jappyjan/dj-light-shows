@@ -16,7 +16,7 @@ SoundSwitch/<name>.ssproj/
   SoundSwitchAutoLoops.bin, …Ex.bin    the list of those patterns: 4 banks of 32
   recordable/, automation_presets/     buttons and MIDI. Not written by us
 SoundSwitch/<name>.djlights/           from our app, not from SoundSwitch, see below
-  project.json                         stages, parts of songs, looks and beat effects
+  project.json                         stages, parts of songs, looks, beat effects, devices and what is on relay boxes
   originals/<hash>.ssfile              shows as SoundSwitch made them, before our app changed them
 Engine Library/                        Denon's own music library, often with the music in Music/. It does not mention the shows
 ```
@@ -31,6 +31,22 @@ While the app saves there is a small file `.djlights-saving` at the top of the l
 stays, and tells the app which backup belongs to it, also when the stick comes back under another name. The app takes it away itself.
 When another Mac saves on top of a cut-off save, the file also remembers that (`over`: the folders written since), so that the first Mac only puts
 back what nobody has touched. Folders that are links are never written into or copied, because they can lead out of the location.
+
+`project.json` also says which device of the library a light is, in `doc.devices`: `{ "<row of the light>": { id, mode } }` when the person chose it,
+`id: null` for "not this device", and `from: { id, mode, made }` or `like: <row>` for a light that was added from the library or is a copy. `made` is only there for a device that a person made: how it was when the light
+was added, so that a later change of the device does not change a light that is in shows already. What the app
+recognised by itself is not written. Nothing of this is in the `.ssproj`, and choosing a device changes no byte there. Ranges that the project has itself
+always win; the device only fills the gaps.
+
+What is connected to a relay channel is in `doc.wired`: `{ "<row>/<channel in the row, from 0>": { kind, name, colour, count, size, dims, low } }`. `kind: "none"` means
+that nothing is connected, no entry means that nobody has said it yet. `dims` is for a dimmable lamp, `low` for a thing that is on when the value is low.
+A UV channel beside relay channels can be in it too. It keeps its row of a UV lamp in shows, and without an entry it is a UV lamp. The place on a stage has the same key. The `.ssproj` has nothing of it and does not change when it changes.
+
+Devices that a person made are in `~/Library/Application Support/DJ Light Shows/my-devices.json` on the Mac, with ids that begin with `mine/`. Pictures of
+patterns are inside, as small PNGs. `project.json` has a copy of those that were chosen for its lights, in `made`, brought up to date
+whenever the project is saved. Another Mac takes them
+over when it opens the project. When it has that device already, the one with the newer `changed` counts. Entries of `my-devices.json` that cannot be
+read stay in a file beside it, with `.old` in its name.
 
 Backups are not on the stick. They are on the Mac, in `~/Library/Application Support/DJ Light Shows/backups/`.
 
@@ -77,7 +93,15 @@ The exact layout is [`app/core/setup-format.js`](../app/core/setup-format.js), a
 - Every part of a light has a brightness and a strobe value, also when it has no channel for it.
 - Channels have a type number: 1 brightness, 14 to 16 red, green and blue, 41 strobe, 87 white, 105 amber, 106 UV. Relays, hazers and lasers
   have none of their own and use the general numbers 82 to 85, so only their names tell what they are.
-- Relays are switched by *attribute cues*, which are in the setup. A show names a cue by its place in the list and the time.
+- A light with several parts has a *group* row with the parts as rows in it. The group has a number of its own, right before its first part. Then
+  shows can use the whole light or one part.
+- Channels can have *ranges*: from, to, a name, a kind and sometimes a colour. For new lights the app writes the kinds that were seen in real
+  projects: open, closed, strobe and wheel colours. What is known about patterns, lasers and directions stays in the app.
+- A strobe or shutter channel needs a range that is marked as open, or the light would stay dark. Where one channel strobes and dims, its brightest
+  value is the open one.
+- Relays are switched by *attribute cues*, which are in the setup. A show names a cue by its place in the list and the time. A cue has a value
+  from 0 to 255 for a channel, which stays until the next cue. There is no fade. For a dimmable lamp the app writes values in between, with a cue named after
+  the percentage. The cues for off and on are the same as before.
 - What others call the universe of a light is the number of its mode. Where the universe is stored is unknown.
 - Some fields hold leftover memory. They differ between lights that are the same, so they seem not to matter.
 - Shows and looks may refer to lights that are gone. That is normal in real projects.

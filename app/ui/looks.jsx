@@ -18,7 +18,7 @@ export function LookPreview({ look, n = 4 }) {
   }, [look, n]);
   useEffect(() => {
     let id;
-    const go = () => { const t = calm.matches ? 2600 : performance.now() % 16000; [...box.current.children].forEach((el, i) => { const p = plans[i], c = p.colours.find((x) => x.start <= t && t < x.end), l = levelAt(p.keys, t) / 0xffffffa0; el.style.setProperty('--c', c ? (c.fromExtra ? css('uv') : `#${(c.from & 0xffffff).toString(16).padStart(6, '0')}`) : '#fff'); el.style.setProperty('--l', Math.min(1, l).toFixed(2)); }); id = requestAnimationFrame(go); };
+    const go = () => { if (!box.current) return; const t = calm.matches ? 2600 : performance.now() % 16000; [...box.current.children].forEach((el, i) => { const p = plans[i], c = p.colours.find((x) => x.start <= t && t < x.end), l = levelAt(p.keys, t) / 0xffffffa0; el.style.setProperty('--c', c ? (c.fromExtra ? css('uv') : `#${(c.from & 0xffffff).toString(16).padStart(6, '0')}`) : '#fff'); el.style.setProperty('--l', Math.min(1, l).toFixed(2)); }); id = requestAnimationFrame(go); };
     go();
     return () => cancelAnimationFrame(id);
   }, [plans]);

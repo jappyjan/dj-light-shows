@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clashes, freeChannels, howMany, newNames } from '../core/copies.js';
 import { problems } from '../core/lights.js';
-import { beam, copyItems, defaultStage, detach, fitStages, flickers, freePlaces, KINDS, moveBy, nearest, newItem, overhang, pictureKind, pulled, rail, removeItems, seen, setItem, setPlace, spot, spread, still, widthOf } from '../core/stage.js';
+import { beam, copyItems, defaultStage, detach, fitStages, flickers, freePlaces, KINDS, moveBy, nearest, newItem, onStage, overhang, pictureKind, pulled, rail, removeItems, seen, setItem, setPlace, spot, spread, still, widthOf } from '../core/stage.js';
 import { demoLights, light, partyBar } from './demo.js';
 
 const par = (id, address) => light(id, `Par ${id}`, address, ['brightness', 'red', 'green', 'blue']), near = (a, b) => Object.keys(b).forEach((k) => assert.ok(Math.abs(a[k] - b[k]) < 0.002, `${k}: ${a[k]} and ${b[k]}`));
@@ -83,17 +83,20 @@ test('with less movement wanted a strobe is held, but a flash on every beat is n
 });
 
 test('every light is on every stage, and nowhere on top of another', () => {
-  const lights = [...demoLights(), partyBar()], first = defaultStage(lights);
-  assert.deepEqual(Object.keys(first.places).map(Number).sort((a, b) => a - b), lights.map((l) => l.id).sort((a, b) => a - b));
+  const all = [...demoLights(), partyBar()], lights = onStage(all), first = defaultStage(all);
+  assert.deepEqual(Object.keys(first.places).map(Number).sort((a, b) => a - b), all.map((l) => l.id).filter((id) => id !== 6).sort((a, b) => a - b), 'all but the relay box');
   for (const p of Object.values(first.places)) near(spot(first, p), { x: p.x, y: p.y, z: p.z });
   assert.equal(fitStages([first], lights)[0], first);
   const more = [...lights, par(100, 400), par(101, 404), par(102, 408)], [grown] = fitStages([first], more), places = Object.values(grown.places).map((p) => `${p.x} ${p.y} ${p.z}`);
   assert.equal(new Set(places).size, more.length); assert.deepEqual(grown.places[4], first.places[4]);
   assert.equal(fitStages([grown], lights)[0].places[100], undefined);
+  // A wide one goes where it fits, not where the middle of a gap between others is.
+  const room = { ...defaultStage([par(1)]), places: {} }, two = freePlaces(room, [partyBar(), { ...partyBar(), id: 98 }, par(99)]), [a, b, c] = Object.values(two).map((p) => p.x).sort((x, y) => x - y);
+  assert.ok(b - a > 0.34 && c - b > 0.34 && Math.abs(two[partyBar().id].x - two[98].x) >= widthOf(partyBar()), `${[a, b, c]}`);
   const even = spread(first, [par(1), par(2), par(3), par(4)], 'truss'); assert.deepEqual(Object.values(even).map((p) => p.x), [-3, -1, 1, 3]);
   assert.ok(Object.values(spread(first, [par(1), par(2)], null)).every((p) => p.y === 0 && !p.on));
   assert.equal(Object.keys(freePlaces({ items: [], places: {} }, more)).length, more.length);
-  assert.deepEqual(lights.map((l) => pictureKind(l)), ['uv', 'bar', 'bar', 'switch', 'hazer', 'mover', 'par']); assert.ok(widthOf(partyBar()) > 1);
+  assert.deepEqual(all.map((l) => pictureKind(l)), ['uv', 'bar', 'bar', 'switch', 'hazer', 'mover', 'par']); assert.ok(widthOf(partyBar()) > 1);
 });
 
 test('beams follow the light, its mounting and the swap switches', () => {

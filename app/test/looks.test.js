@@ -14,7 +14,7 @@ import { buildFiles, newProject, openBase, openedProject, openShow, previewShow 
 import { checkBlocks, commonTracks, SHAPES, tracksOf } from '../core/timeline.js';
 import { describe, emptySetup } from '../core/setup.js';
 import { readSetup, writeSetup } from '../core/setup-format.js';
-import { demoLights, demoProject, light, partyBar, setupWith } from './demo.js';
+import { demoLights, demoProject, light, partyBar, setupWith, toldBy } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-looks-'));
 process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
@@ -27,7 +27,7 @@ const doc = (show) => ({ ...seed, lights, nextId: 60, songs: [song], shows: [{ i
 /** What the written show does: a function from beat and row to { level, colour, … }. */
 function played(show) {
   const d = doc(show), made = previewShow(d, base, d.shows[0]), venue = made.show.venues[0].guid, picture = pictureOf(made, lights), ranges = rangesOf(made.setup, lights);
-  return { made, at: (beat, row) => lookAt(made.show, venue, String(row), clock(beat)), seen: (beat) => meaning(dmxAt(picture, lights, ranges, clock(beat)), lights, ranges), made, picture };
+  return { made, at: (beat, row) => lookAt(made.show, venue, String(row), clock(beat)), seen: (beat) => meaning(dmxAt(picture, lights, ranges, clock(beat)), lights, toldBy(ranges), { '6/0': { kind: 'lamp' }, '6/1': { kind: 'lamp' } }), made, picture };
 }
 
 test('the made-up bar with several parts is a good light setup', () => assert.deepEqual(describe(readSetup(writeSetup(base.setup))), lights));
@@ -44,12 +44,12 @@ test('nothing for all lights ever starts a hazer, smoke machine, laser or relay'
     assert.deepEqual(starts({ blocks: [], ...show }, tracks), []);
     checkBlocks(blocks.map((b) => (b.position === 'p' ? { ...b } : b)), [...commonTracks(tracks), ...tracks]);
     const p = played({ ...show });
-    for (let b = 0; b < last; b += 3.3) { const m = p.seen(b); assert.ok(!m.get(7).haze && !m.get(42).level && !m.get(50).level && m.get(6).relays.every((r) => !r.on)); }
+    for (let b = 0; b < last; b += 3.3) { const m = p.seen(b); assert.ok(!m.get(7).haze && !m.get(42).level && !m.get(50).level && ['6/0', '6/1'].every((k) => !m.get(k).level)); }
   }
   const own = { blocks: [block('7/0', 0, 4, undefined, { value: 200 }), block('6/1', 4, 8), block('42', 8, 10, 'on'), block('50', 8, 10, 'off')] };
   assert.deepEqual(starts(own, tracks), ['Hazer', 'Relay box', 'Laser']);
   const m = played(own);
-  assert.ok(m.seen(1).get(7).haze > 0.7 && !m.seen(5).get(7).haze && m.seen(5).get(6).relays[1].on && m.seen(9).get(42).level === 1);
+  assert.ok(m.seen(1).get(7).haze > 0.7 && !m.seen(5).get(7).haze && m.seen(5).get('6/1').level && m.seen(9).get(42).level === 1);
 });
 
 test('the strongest one counts: own block, all lights, own setting in the part, look of the part', () => {
@@ -99,7 +99,7 @@ test('the live picture shows what the written show says', () => {
       assert.ok(Math.abs(got.level - level) < 0.03 || !(want.colour & 0xffffff), `beat ${b}, light ${id}: ${got.level} and ${level}`);
       if (level > 0.1 && want.colour & 0xffffff) { const c = [16, 8, 0].map((s) => (want.colour >>> s) & 255), top = Math.max(...c); c.forEach((v, i) => assert.ok(Math.abs(v / top - got.colour[i] / 255) < 0.03)); }
     }
-    assert.equal(m.get(6).relays[0].on, b >= 10 && b < 20);
+    assert.equal(m.get('6/0').level, Number(b >= 10 && b < 20));
   }
 });
 
@@ -110,9 +110,9 @@ test('meaning: 16 bits, colour without a dimmer, unknown colour wheels stay whit
   assert.ok(Math.abs(m.get(1).pan - (128 * 256 + 64) / 65535) < 1e-9);
   assert.deepEqual([m.get(1).tilt, m.get(1).colour], [1, [255, 255, 255]]);
   assert.deepEqual([m.get(2).colour, m.get(2).level], [[0, 255, 0], 64 / 255]);
-  assert.deepEqual(meaning(v, all, { '1/4': [{ from: 70, to: 80, argb: 0xffff8000, kind: 89 }] }).get(1).colour, [255, 128, 0]);
+  assert.deepEqual(meaning(v, all, toldBy({ '1/4': [{ from: 70, to: 80, argb: 0xffff8000, kind: 89 }] })).get(1).colour, [255, 128, 0]);
   v.set([255, 100, 255, 51, 25, 9], 40);
-  const s = meaning(v, all, { '3/1': [{ from: 0, to: 9, kind: 43 }, { from: 10, to: 210, kind: 46 }] }).get(3);
+  const s = meaning(v, all, toldBy({ '3/1': [{ from: 0, to: 9, kind: 43 }, { from: 10, to: 210, kind: 46 }] })).get(3);
   assert.ok(Math.abs(s.strobe - 0.45) < 0.01 && s.laser === 0.2 && Math.abs(s.smoke - 25 / 255) < 1e-9 && s.gobo === 9 && s.colour[2] === 255);
 });
 

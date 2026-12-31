@@ -8,7 +8,7 @@ export const DOES = {
 /** The same for a person. */
 export const WORDS = {
   brightness: 'Brightness', red: 'Red', green: 'Green', blue: 'Blue', white: 'White', amber: 'Amber', uv: 'UV', strobe: 'Strobe', pan: 'Left and right', tilt: 'Up and down', wheel: 'Colour wheel', gobo: 'Pattern',
-  relay: 'Switch', hazer: 'Haze', smoke: 'Smoke', laser: 'Laser', other: 'Something else',
+  relay: 'Relay', hazer: 'Haze', smoke: 'Smoke', laser: 'Laser', other: 'Something else',
 };
 
 export const LIMITS = { channels: 512, general: 4 };
@@ -24,7 +24,7 @@ export function problems(lights) {
     for (const p of l.parts) {
       const seen = new Set();
       for (const c of p.channels) {
-        if (!(c.does in DOES)) say(`channel ${l.address + c.at + 1} does something this app does not know`);
+        if (!Object.hasOwn(DOES, c.does)) say(`channel ${l.address + c.at + 1} does something this app does not know`);
         if (DOES[c.does] && seen.has(c.does)) say(`“${WORDS[c.does]}” is there twice. A light can have it only once`);
         seen.add(c.does);
       }

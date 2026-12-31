@@ -4,14 +4,16 @@ import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { canUndo, follow } from '../core/changes.js';
 import { problems } from '../core/lights.js';
-import { fitParts, isEmpty, starts } from '../core/looks.js';
-import { defaultStage } from '../core/stage.js';
+import { alwaysOn, fitParts, isEmpty, starts } from '../core/looks.js';
+import { defaultStage, fitStages, onStage } from '../core/stage.js';
 import { tracksOf } from '../core/timeline.js';
+import { namedTracks } from '../core/wired.js';
 import { api, on } from './api.js';
 import { forgetAudio, Player, readAudio } from './audio.js';
 import { partsFrom } from './find.js';
 import { Live } from './live.jsx';
 import { Choice, Icon, newId, Sheet, TextField, useKey, useLatest, useTopSheet } from './parts.jsx';
+import { useKnown } from './see.js';
 import { Song } from './song.jsx';
 import { Songs } from './songs.jsx';
 import { Stage } from './stage.jsx';
@@ -41,15 +43,16 @@ function App() {
 
   // What is on the screen is also in the app's own folder, so nothing is lost when the app or the Mac stops.
   const flush = useCallback(async () => { clearTimeout(timer.current); timer.current = 0; const s = box.current; if (s && s.kept !== s.doc) { s.kept = s.doc; await api.keep(s.doc, s.doc !== s.clean); } }, []);
-  useEffect(() => { if (!state || state.kept === state.doc) return; clearTimeout(timer.current); timer.current = setTimeout(() => flush().catch((e) => say(`Your work could not be kept: ${e.message}`, 'bad')), 250); }, [doc, flush, say]);
+  useEffect(() => { if (!state || state.kept === state.doc) return; clearTimeout(timer.current); timer.current = setTimeout(() => flush().catch((e) => say(`Your work could not be kept: ${e.message}`, 'bad')), 250); }, [doc, state?.clean, flush, say]);
   useEffect(() => { document.title = doc ? `${doc.name}${dirty ? ' (not saved)' : ''}` : 'DJ Light Shows'; }, [doc?.name, dirty]);
 
   /** Every change goes through here. Changes with the same `merge` name shortly after each other are undone together. */
   const change = useCallback((make, merge = null) => {
     const s = box.current, made = make(s.doc);
     if (made === s.doc) return 0;
-    const { doc: next, lost } = follow(made, s.doc, s.saved), together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
-    if (lost) say(`${lost} ${lost === 1 ? 'block' : 'blocks'} of this light went too. Undo brings all back`);
+    const { doc: next, lost, cut } = follow(made, s.doc, s.saved), together = merge && s.merge?.name === merge && Date.now() - s.merge.at < 1500;
+    if (cut.length) say(`${cut.map((n) => `“${n}”`).join(', ')}: not connected any more, because looks turn that channel on. If it is still plugged in there, change that`, 'bad');
+    else if (lost) say(`${lost} ${lost === 1 ? 'block' : 'blocks'} of this light went too. Undo brings all back`);
     put({ ...s, doc: next, past: together ? s.past : [...s.past.slice(-200), s.doc], future: [], merge: merge && { name: merge, at: Date.now() } });
     return lost;
   }, [put, say]);
@@ -67,21 +70,26 @@ function App() {
   // The last project opens again by itself.
   useEffect(() => { (async () => { const r = await attempt(async () => { const { reopen } = await api.start(); return reopen ? api.openRecent(reopen) : null; }); if (r) load(r); setReady(true); })(); }, []);
 
-  const tracks = useMemo(() => (doc ? tracksOf(doc.lights) : []), [doc?.lights]);
+  // A project has a copy of the devices that somebody made for it. When one of them is another one now, there is something to save.
+  const touched = useCallback((id) => { const s = box.current; if (s && Object.values(s.doc.devices ?? {}).some((x) => x.id === id || x.from?.id === id)) put({ ...s, clean: null, kept: null }); }, [put]);
+  const known = useKnown(doc, touched), tracks = useMemo(() => (doc ? namedTracks(tracksOf(doc.lights), doc.wired, known.means) : []), [doc?.lights, doc?.wired, known.means]);
   /** Hazers, lasers and so on that will run, as one short line. */
   const runs = (d = box.current.doc) => [...new Set(d.shows.filter((s) => s.song).flatMap((s) => starts(s, tracks, box.current.about.cues)))];
+  /** Things that are on without a block, as a sentence. */
+  const always = () => { const all = alwaysOn(tracks); return all.length ? ` On by ${all.length === 1 ? 'itself' : 'themselves'} except where a block turns ${all.length === 1 ? 'it' : 'them'} off: ${all.join(', ')}.` : ''; };
 
   /** Writes into the location. Gives true when everything is saved. */
   const save = async ({ go = null } = {}) => {
     const s = box.current;
     if (!s || busy) return false;
     if (!go && s.about.saved && s.doc === s.clean) { say('Everything is saved already'); return true; }
-    const risky = runs(), key = risky.join();
-    if (key && key !== s.agreed && (await ask({ title: 'These will run', text: `${risky.join(', ')}. Only where you gave them a block.`, buttons: [[null, 'Cancel'], ['yes', 'Save', 'main']] })) !== 'yes') return false;
+    const risky = runs(), by = always(), key = risky.join() + by;
+    if (key && key !== s.agreed && (await ask({ title: 'These will run', text: `${risky.length ? `${risky.join(', ')}. Only where you gave them a block.` : ''}${by}`.trim(), buttons: [[null, 'Cancel'], ['yes', 'Save', 'main']] })) !== 'yes') return false;
     s.agreed = key;
     await flush().catch(() => {});
     setBusy('Saving…');
     try {
+      const olds = [...new Set(s.past.map((d) => d.lights))], known = olds.length ? await api.marked(s.doc, olds).catch(() => olds) : [], lightsOf = new Map(olds.map((l, i) => [l, known[i]]));
       let r;
       try { r = await (go ? go(s.doc) : api.save(s.doc)); } catch (e) {
         if (e.code !== 'outside') throw e;
@@ -93,9 +101,9 @@ function App() {
       }
       if (!r) return false;
       // Songs are where they were saved to, also in what can be undone.
-      const at = new Map(r.doc.songs.map((x) => [x.guid, x])), moved = (d) => ({ ...d, base: r.doc.base, name: r.doc.name, songs: d.songs.map((x) => (at.has(x.guid) ? { ...x, mp3: at.get(x.guid).mp3 } : x)) }), keep = canUndo(s.doc, s.saved, r.replaced);
+      const at = new Map(r.doc.songs.map((x) => [x.guid, x])), moved = (d) => ({ ...d, lights: lightsOf.get(d.lights) ?? d.lights, base: r.doc.base, name: r.doc.name, songs: d.songs.map((x) => (at.has(x.guid) ? { ...x, mp3: at.get(x.guid).mp3 } : x)) }), keep = canUndo(s.doc, s.saved, r.replaced);
       put({ ...box.current, doc: r.doc, kept: r.doc, clean: r.doc, saved: r.doc, about: r.about, agreed: key, merge: null, past: keep ? s.past.map(moved) : [], future: [] });
-      if (r.lost?.length) say(`Saved. The file of ${r.lost.length === 1 ? `“${r.lost[0]}”` : `${r.lost.length} songs`} is missing`, 'bad'); else say(r.unchanged ? 'Everything is saved already' : 'Saved');
+      if (r.lost?.length) say(`Saved. The file of ${r.lost.length === 1 ? `“${r.lost[0]}”` : `${r.lost.length} songs`} is missing`, 'bad'); else if (r.switches?.length) say(`Saved. ${r.switches.map((x) => `SoundSwitch’s switch “${x.name}” now turns on “${x.on}”`).join('. ')}`, 'bad'); else say(r.unchanged ? 'Everything is saved already' : 'Saved');
       return true;
     } catch (e) {
       if (e.code !== 'exists') { say(e.message, 'bad'); return false; }
@@ -134,7 +142,7 @@ function App() {
     setBusy('Copying…');
     const r = await attempt(() => api.export(box.current.doc));
     setBusy(null);
-    if (r) { const a = await ask({ title: 'Your copy is ready', steps: ['Open the copy. Put everything in it on the stick.', state.about.saved ? 'Your music is not in the copy. It has to be on the stick already.' : 'Plug the stick into the Denon.', 'On the Denon: Engine Lighting on, “Override Scripted Tracks” off.', 'Load a song and press play.'], text: runs().length ? `Will run: ${runs().join(', ')}.` : null, buttons: [['show', 'Show in Finder'], [null, 'Done', 'main']] }); if (a) attempt(() => api.reveal(r.out)); }
+    if (r) { const a = await ask({ title: 'Your copy is ready', steps: ['Open the copy. Put everything in it on the stick.', state.about.saved ? 'Your music is not in the copy. It has to be on the stick already.' : 'Plug the stick into the Denon.', 'On the Denon: Engine Lighting on, “Override Scripted Tracks” off.', 'Load a song and press play.'], text: `${runs().length ? `Will run: ${runs().join(', ')}.` : ''}${always()}`.trim() || null, buttons: [['show', 'Show in Finder'], [null, 'Done', 'main']] }); if (a) attempt(() => api.reveal(r.out)); }
   };
   const restore = async () => {
     const all = await attempt(() => api.backups());
@@ -225,7 +233,7 @@ function App() {
   });
 
   // Until something is moved, a project without a stage has a simple room.
-  const room = useMemo(() => (doc && !doc.stages.length ? defaultStage(doc.lights) : null), [doc?.lights, !doc?.stages.length]), stages = doc?.stages.length ? doc.stages : [room], stage = stages.find((s) => s?.id === stageId) ?? stages[0];
+  const placed = useMemo(() => (doc ? onStage(doc.lights, doc.wired) : []), [doc?.lights, doc?.wired]), stages = useMemo(() => (!doc ? [] : doc.stages.length ? fitStages(doc.stages, placed) : [defaultStage(placed)]), [doc?.stages, placed]), stage = stages.find((s) => s?.id === stageId) ?? stages[0];
   const extras = <>
     {question && <Question {...question} />}
     {busy && !question && <Sheet title={busy} close={() => {}}><div className="working" /></Sheet>}
@@ -234,7 +242,7 @@ function App() {
   if (!doc) return <>{ready && <Start {...{ openPlace, create, openRecent }} />}{extras}</>;
 
   const wrong = problems(doc.lights).length > 0, show = open && (doc.shows.find((s) => s.song === open) ?? drafts[open]?.show), song = show && (doc.songs.find((s) => s.guid === open) ?? drafts[open]?.song);
-  const common = { doc, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
+  const common = { doc, placed, known, all: tracks, change, attempt, say, ask, player, about: state.about, stages, stage, setStageId, go };
   return <div className="shell">
     <header>
       <div className="place"><button className="icon" aria-label="All projects" title="All projects" onClick={home}><Icon n="back" /></button><span><b>{doc.name}</b><small title={state.about.location ?? undefined}>{state.about.location?.split('/').pop() ?? 'Not saved yet'}</small></span></div>

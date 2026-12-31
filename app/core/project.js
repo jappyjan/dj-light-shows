@@ -100,7 +100,7 @@ function checkSetup(file, lights) {
   }
 }
 /** Relays, hazers, lasers and other things have the same numbers in the file, so what they are cannot be read back. */
-const plain = (lights) => JSON.stringify([...lights].sort((a, b) => a.id - b.id), (k, v) => (k === 'does' && !DOES[v] ? 'general' : v));
+const plain = (lights) => JSON.stringify([...lights].sort((a, b) => a.id - b.id), (k, v) => (k === 'type' ? undefined : k === 'does' && !DOES[v] ? 'general' : v));
 
 /** The same show, where only the lists of positions and saved switches it could use have grown since it was written. */
 function sameShow(now, next) {
@@ -131,7 +131,7 @@ export function buildFiles(doc, base = doc.base ? openBase(doc.base) : null, ori
   if (!base && wrong.length) throw new Error(wrong.map((w) => w.text).join('\n'));
   const files = {}, report = [], mp3s = {}, lost = [], names = new Set(), start = base ? base.setup : emptySetup(doc.id, doc.name);
   doc = withPositions(doc, base);
-  const lit = applyLights(start, doc.lights, doc.id), aimed = applyPositions(lit, doc.positions, doc.lights);
+  const lit = applyLights(start, doc.lights, doc.id, doc.devices), aimed = applyPositions(lit, doc.positions, doc.lights);
   let setup = aimed, list = base?.songFile;
   const inProject = {}, shows = doc.shows.filter((s) => s.song && !s.from && !isEmpty(s)), added = [];
 
@@ -221,7 +221,7 @@ function named(show, go) { try { return go(); } catch (e) { throw new Error(`${s
 
 /** One show as it would be written now, for the live picture: { show, setup }. */
 export function previewShow(doc, base, show, originalFile) {
-  const start = base ? base.setup : emptySetup(doc.id, doc.name), setup = applyPositions(applyLights(start, doc.lights, doc.id), doc.positions, doc.lights);
+  const start = base ? base.setup : emptySetup(doc.id, doc.name), setup = applyPositions(applyLights(start, doc.lights, doc.id, doc.devices), doc.positions, doc.lights);
   if (show.from) { const data = readScript(originalFile(show.from)); return editShow(data, recordedBlocks(doc, show, data), show.from, { setup, lights: doc.lights, id: doc.id }); }
   const song = doc.songs.find((s) => s.guid === show.song);
   return buildShow({ setup, lights: doc.lights, blocks: blocksOf(doc, show, song), song, projectId: doc.id });

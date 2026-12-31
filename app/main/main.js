@@ -5,13 +5,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Receiver } from '../core/artnet.js';
+import { marked, unmarked } from '../core/changes.js';
+import { deviceOf, madeFor, searchDevices, shownDevice } from '../core/devices.js';
 import { Library, remembered, scan } from '../core/library.js';
 import { findAgain, lookAt, newPlace, openPlace, ownFolder, ownForCopy, savePlace } from '../core/location.js';
+import { Mine } from '../core/mine.js';
 import { forStick, readTags } from '../core/mp3.js';
-import { pictureOf, rangesOf } from '../core/picture.js';
+import { explain, pictureOf, rangesOf } from '../core/picture.js';
 import { copyFolder, exportTo, inside, newProject, openShow, originalOf, previewShow, slashes, withPositions } from '../core/project.js';
 import { backups, hashOf, inWords, markOf, plainly, repairAll, SaveError } from '../core/saving.js';
-import { applyLights, describeCues, emptySetup } from '../core/setup.js';
+import { applyLights, describeCues, emptySetup, mainVenue, takenOver } from '../core/setup.js';
 
 let window = null, leaving = false;
 /** The open project: { key, id, dir, location, base, seen, library, files, scanning, turn, name, dirty, drop, beside }. `dir` is null until it is saved for the first time.
@@ -33,6 +36,13 @@ const CUT = {
   left: 'The last save was cut off, and the project was changed since. It stays as it is. Restore a backup has it from before',
   locked: 'The last save was cut off. Unlock this location and open the project again', elsewhere: 'A save from another Mac was cut off here. Open the project on that Mac to put it right',
 };
+/** The devices the person made, in the app's own folder. */
+let ownDevices = null;
+const shelf = () => (ownDevices ??= new Mine(path.join(own(), 'my-devices.json')));
+/** Takes in the devices that came with a project, but only those that its lights are. */
+const takeIn = (made, doc) => { const used = new Set(Object.values(doc.devices ?? {}).flatMap((x) => [x.id, x.from?.id])); shelf().take((Array.isArray(made) ? made : []).filter((d) => used.has(d?.id))); };
+/** Said once when the list could not be read. */
+const listLost = () => { const lost = shelf().damaged; shelf().damaged = false; return lost ? ['Something in the list of your own devices is damaged, and was put aside. Those that this project uses are here'] : []; };
 const tell = (what, value) => { if (window && !window.isDestroyed()) window.webContents.send(what, value); };
 const pick = async (options) => { const r = await dialog.showOpenDialog(window, options); return r.canceled ? null : r.filePaths; };
 const pickFolder = async (options) => (await pick({ properties: ['openDirectory', 'createDirectory'], ...options }))?.[0] ?? null;
@@ -46,7 +56,7 @@ function originalFile(from) {
   return fs.readFileSync(mine);
 }
 
-const keep = (doc, dirty) => { now.dirty = dirty; now.drop = false; now.name = doc.name; now.id = doc.id; writeJson(workFile(now.key), { format: 2, project: now.base?.id ?? null, name: doc.name, dir: now.dir, location: now.location, seen: now.seen, dirty, doc }); };
+const keep = (doc, dirty) => { now.dirty = dirty; now.drop = false; now.name = doc.name; now.id = doc.id; writeJson(workFile(now.key), { format: 2, project: now.base?.id ?? null, name: doc.name, dir: now.dir, location: now.location, seen: now.seen, dirty, made: madeFor(doc.devices), doc }); };
 const about = () => ({ location: now.location, saved: !!now.dir, cues: now.base ? describeCues(now.base.setup, now.id) : [] });
 
 /** Looks for the music in the location while the person is already working. What was found before is there until then. */
@@ -83,22 +93,26 @@ function use(dir, location, old = null, mended = null) {
   const o = openPlace(dir, location, { before: now?.base?.dir === dir ? now.base : null, old });
   letGo();
   adopt(o, cut);
+  takeIn(o.made, o.doc);
   const work = readJson(workFile(o.key));
   // Bringing an old version's work along counts as not saved: it is only in the app so far.
-  const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null, dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
+  const saved = old ? openPlace(dir, location).doc : o.doc, mine = work?.dirty ? work : null;
+  if (mine) takeIn(mine.made, mine.doc);
+  const dirty = !!mine || (!!old && (old.shows.length > 0 || old.songs.length > 0 || JSON.stringify(old.lights) !== JSON.stringify(saved.lights) || JSON.stringify(o.doc.positions) !== JSON.stringify(saved.positions)));
   const doc = mine ? { ...withPositions(mine.doc, o.base), base: dir, name: o.base.name } : o.doc;
   now = { key: o.key, dir, location, base: o.base, seen: mine?.seen ?? o.seen, name: doc.name, dirty, beside: [o.folder] };
   keep(doc, dirty);
   settings({ last: o.key });
   look();
   const fine = !cut || cut === 'back' || cut === 'done', notes = mine ? [cut && fine ? 'The last save was cut off. Nothing is lost, your changes are still here' : 'Your unsaved changes are still here', ...(fine ? [] : [CUT[cut]])] : [...(cut ? [CUT[cut]] : []), ...o.notes];
+  notes.push(...listLost());
   return { doc, saved: dirty ? (mine ? o.doc : saved) : doc, dirty, about: about(), notes };
 }
 function useNew(doc, location = null, dirty = true) {
   letGo();
   now = { key: doc.id, dir: null, location, base: null, seen: null, name: doc.name, dirty };
   keep(doc, dirty); settings({ last: doc.id }); look();
-  return { doc, saved: null, dirty: true, about: about(), notes: [] };
+  return { doc, saved: null, dirty: true, about: about(), notes: listLost() };
 }
 /** What a person chose: one project is opened at once, several have to be chosen from, and where there is none a new one can be made. */
 function openFolder(folder) {
@@ -112,7 +126,7 @@ const legacyName = (key) => `${workFile(key).slice(0, -5)}.old`;
 function openWork(key) {
   const work = readJson(workFile(key));
   if (!work) throw new Error('This project is not there any more');
-  if (work.doc && !work.dir) return useNew(work.doc, work.location);
+  if (work.doc && !work.dir) { takeIn(work.made, work.doc); return useNew(work.doc, work.location); }
   if (work.doc) { const cut = mend(work.location), at = follow(work, key); return use(at?.base.dir ?? work.dir, work.location, null, cut); }
   // Made with the first version of the app.
   const r = work.base ? there(work.base) && use(work.base, lookAt(work.base).location, work) : useNew({ stages: [], removed: [], ...withPositions(work), version: 2 });
@@ -166,15 +180,16 @@ const readAll = async (files) => { const songs = [], wrong = []; for (const f of
 function saveNow(doc, { force = false } = {}) {
   mendFirst(now.location);
   if (now.seen) { const o = follow({ ...readJson(workFile(now.key)), dir: now.dir, location: now.location, project: now.base?.id, seen: now.seen, dirty: true }, now.key); if (o) Object.assign(now, { dir: o.base.dir, base: o.base, seen: o.seen, key: o.key, beside: [...(now.beside ?? []), o.folder] }); }
-  const had = now.base?.guids, r = savePlace({ doc, dir: now.dir, location: now.location, seen: now.seen, before: now.base, force, originalFile, store: store(now.location) }), first = now.key !== r.key, old = now.key;
+  const had = now.base?.guids, setup = now.base?.setup, r = savePlace({ doc, dir: now.dir, location: now.location, seen: now.seen, before: now.base, force, originalFile, store: store(now.location) }), first = now.key !== r.key, old = now.key;
   Object.assign(now, { base: r.base, seen: r.seen, key: r.key });
   const listed = new Set(r.base.songs.map((s) => s.guid));
   // The songs are where they were saved to, and what was removed is gone.
-  const next = { ...doc, base: now.dir, name: path.basename(now.dir).slice(0, -7), removed: [], back: [], songs: doc.songs.map(({ entry, ...s }) => ({ ...s, ...(entry && !listed.has(s.guid) ? { entry } : {}), ...(r.mp3s[s.guid] ? { mp3: r.mp3s[s.guid] } : {}) })) };
+  const next = { ...doc, lights: unmarked(doc.lights), nextId: Math.max(doc.nextId ?? 0, mainVenue(r.base.setup).nextRow), base: now.dir, name: path.basename(now.dir).slice(0, -7), removed: [], back: [], songs: doc.songs.map(({ entry, ...s }) => ({ ...s, ...(entry && !listed.has(s.guid) ? { entry } : {}), ...(r.mp3s[s.guid] ? { mp3: r.mp3s[s.guid] } : {}) })) };
   keep(next, false); settings({ last: r.key });
   if (first) fs.rmSync(workFile(old), { force: true });
   if (!r.unchanged) { noteSaved(next.songs); look(); }
-  return { doc: next, about: about(), unchanged: r.unchanged, lost: r.lost, replaced: doc.shows.filter((s) => !s.from && had?.has(s.song)).map((s) => s.song) };
+  let switches = []; try { if (setup) switches = takenOver(setup, r.base.setup, doc.lights, now.id); } catch { /* Everything is saved already, and this is only a hint. */ }
+  return { doc: next, about: about(), unchanged: r.unchanged, lost: r.lost, switches, replaced: doc.shows.filter((s) => !s.from && had?.has(s.song)).map((s) => s.song) };
 }
 /** Where somebody wanted to save last, to try another name there. */
 let tried = null;
@@ -206,8 +221,9 @@ function saveTo(doc, location, name) {
   }
 }
 
-const receiver = new Receiver({ tell: (s) => tell('live', s), data: (v) => tell('dmx', v) });
-const setupOf = (doc) => applyLights(now.base?.setup ?? emptySetup(doc.id, doc.name), doc.lights, doc.id);
+/** Players always use the same port. Only the tests take another one. */
+const receiver = new Receiver({ ...(process.env.DJ_ARTNET_PORT ? { port: Number(process.env.DJ_ARTNET_PORT) } : {}), tell: (s) => tell('live', s), data: (v) => tell('dmx', v) });
+const setupOf = (doc) => applyLights(now.base?.setup ?? emptySetup(doc.id, doc.name), doc.lights, doc.id, doc.devices);
 
 const actions = {
   start: () => { const { last } = settings(), work = last && readJson(workFile(last)); return { reopen: work && reachable(work) ? last : null }; },
@@ -276,7 +292,17 @@ const actions = {
   original: (from) => originalOf(originalFile(from)),
   /** What the live picture needs: the show as it would be saved right now. */
   preview: (doc, show) => { const made = previewShow(doc, now.base, show, originalFile); return { picture: pictureOf(made, doc.lights), ranges: rangesOf(made.setup, doc.lights) }; },
-  ranges: (doc) => rangesOf(setupOf(doc), doc.lights),
+  /** Which devices the lights are, and what their values mean. */
+  known: (doc) => explain(setupOf(doc), doc.lights, doc.devices),
+  /** Earlier versions of the lights, each with the types its relays have before a save. Undo needs them after it. */
+  marked: (doc, all) => { const seen = new Map(); return all.map((lights) => { const key = JSON.stringify(lights.map((l) => [l.id, l.parts])); if (!seen.has(key)) { let types = {}; try { types = explain(setupOf({ ...doc, lights }), lights, doc.devices).types; } catch { /* Lights that cannot be saved stay as they are. */ } seen.set(key, types); } return marked(lights, seen.get(key)); }); },
+  /** Devices from the library. With `light` only those that it can be, and without a text those of its maker. */
+  devices: (text, light = null, maker = null) => searchDevices(String(text), 40, { light, maker }),
+  device: (id, light = null) => shownDevice(id, light),
+  /** Everything about a device, to change it or to begin one of your own with it. */
+  wholeDevice: (id) => deviceOf(id),
+  keepDevice: (device, light = null) => shownDevice(shelf().keep(device).id, light),
+  dropDevice: (id) => shelf().drop(id),
   networkSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'),
   live: (on) => (on ? receiver.start() : receiver.stop()),
 };
@@ -294,7 +320,7 @@ const menu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
 ]));
 
 app.whenReady().then(() => {
-  menu();
+  menu(); shelf();
   window = new BrowserWindow({ width: 1320, height: 860, minWidth: 1000, minHeight: 640, titleBarStyle: 'hiddenInset', backgroundColor: nativeTheme.shouldUseDarkColors ? '#17161a' : '#ffffff', webPreferences: { preload: path.join(__dirname, 'preload.cjs') } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (e) => e.preventDefault());

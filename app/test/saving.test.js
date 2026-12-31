@@ -11,7 +11,7 @@ import { copyFolder, exportTo, newProject, openBase, openShow } from '../core/pr
 import { findAgain, lookAt, newPlace, openPlace, ownForCopy, savePlace } from '../core/location.js';
 import { canUndo, follow } from '../core/changes.js';
 import { backups, freshName, repairAll, splitTag } from '../core/saving.js';
-import { defaultStage } from '../core/stage.js';
+import { defaultStage, onStage } from '../core/stage.js';
 import { demoLights, demoProject, light } from './demo.js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dj-light-shows-saving-'));
@@ -444,7 +444,7 @@ test('a copy of a real project: unchanged means unchanged, and going back means 
   assert.equal(savePlace({ ...args, doc: o.doc, seen: o.seen, before: o.base }).unchanged, true);
   assert.ok(JSON.stringify(everything(place)) === JSON.stringify(before), 'something was written');
   const kept = new Map(), shows = [...o.base.guids].flatMap((g) => { try { const r = openShow(o.doc, o.base, g); kept.set(r.show.from.hash, r.data); return [r.show]; } catch { return []; } });
-  const file = mp3(path.join(location, 'Loose.mp3'), 9), with1 = everything(place), originalFile = (f) => kept.get(f.hash), doc = { ...withShow({ ...o.doc, shows }, { ...LOOSE, mp3: file }, [{ id: 'x', track: 'all', from: 0, to: 8, move: 'on' }]), stages: [defaultStage(o.doc.lights)] };
+  const file = mp3(path.join(location, 'Loose.mp3'), 9), with1 = everything(place), originalFile = (f) => kept.get(f.hash), doc = { ...withShow({ ...o.doc, shows }, { ...LOOSE, mp3: file }, [{ id: 'x', track: 'all', from: 0, to: 8, move: 'on' }]), stages: [defaultStage(onStage(o.doc.lights, o.doc.wired))] };
   const r = savePlace({ ...args, doc, seen: o.seen, before: o.base, originalFile }), changed = differing(with1, everything(place));
   assert.ok(changed.every((x) => /Loose\.mp3|TrackMap|djlights/.test(x) || x.includes(LOOSE.guid)), 'only what had to change');
   const was = o.base.songs, now = openBase(projects[0].dir).songs;

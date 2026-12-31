@@ -18,10 +18,11 @@ const PATHS = {
 export const Icon = ({ n, size = 20 }) => <svg className="ico" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={PATHS[n]} /></svg>;
 
 /** A number that can be typed freely. It counts when it makes sense, and jumps back when it does not. */
-export function NumberField({ label, value, min, max, step = 1, onChange, suffix, className, hidden = false }) {
+export function NumberField({ label, value, min, max, step = 1, onChange, onWrong, suffix, className, hidden = false }) {
   const [text, setText] = useState(null), [back, setBack] = useState(false), shown = text ?? String(value);
   const fits = (t) => { const n = Number(t.replace(',', '.')); return t.trim() && Number.isFinite(n) && n >= min && n <= max && (step < 1 || Number.isInteger(n)) ? n : null; }, take = (t) => { const n = fits(t); if (n !== null) onChange(n); };
   const wrong = text !== null && fits(text) === null;
+  useEffect(() => { onWrong?.(wrong); return () => { if (wrong) onWrong?.(false); }; }, [wrong]);
   useEffect(() => { if (!back) return; const id = setTimeout(() => setBack(false), 4000); return () => clearTimeout(id); }, [back]);
   return (
     <label className={`field ${className ?? ''}`}>{!hidden && <span>{label}</span>}
@@ -32,15 +33,28 @@ export function NumberField({ label, value, min, max, step = 1, onChange, suffix
   );
 }
 export const TextField = ({ label, value, onChange, className, ...rest }) => <label className={`field ${className ?? ''}`}><span>{label}</span><input value={value} onChange={(e) => onChange(e.target.value)} {...rest} /></label>;
-export const Slider = ({ label, value, unit = '%', min = 0, max = 100, step = 5, onChange, text }) => <label className="field"><span>{label}<i>{text ?? `${value}${unit}`}</i></span><input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} /></label>;
+export const Slider = ({ label, value, unit = '%', min = 0, max = 100, step = 5, onChange, text }) => <label className="field"><span>{label}<i>{text ?? `${value}${unit}`}</i></span><input type="range" min={min} max={max} step={step} value={value} aria-valuetext={text ?? `${value}${unit}`} onChange={(e) => onChange(Number(e.target.value))} /></label>;
 /** Buttons of which one is chosen. `list` is [[value, name]]. */
 export const Choice = ({ label, value, onChange, list, small }) => <span className={`seg${small ? ' small' : ''}`} role="group" aria-label={label}>{list.map(([v, name]) => <button key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{name}</button>)}</span>;
+
+/** The top of a panel. When what was clicked went away, the keyboard goes on from here. */
+export function Top({ back, title }) {
+  const ref = useRef(null);
+  useEffect(() => { if (document.activeElement === document.body) ref.current.focus({ preventScroll: true }); }, []);
+  return <div className="panel-top"><button ref={ref} className="icon" aria-label="Back" onClick={back}><Icon n="back" /></button><h2>{title}</h2></div>;
+}
+/** The number on the back of a light. */
+export const Display = ({ n, small }) => <span className={`display${small ? ' small' : ''}`} aria-label={`Number ${n}`}><i>A</i>{String(n).padStart(3, '0')}</span>;
+/** How something is fixed on the stage. `on` is the name of what it hangs on. */
+export const Fixed = ({ place, put, on, off }) => <div className="buttons"><Choice label="How it is fixed" small value={place.hang ? 'hang' : 'stand'} onChange={(v) => put({ hang: v === 'hang' })} list={[['hang', 'Hanging'], ['stand', 'Standing']]} />{on && <button onClick={off}>Take off {on[0].toLowerCase()}{on.slice(1)}</button>}</div>;
+/** The exact numbers of a place. */
+export const Exact = ({ place, put }) => <div className="exact">{[['Left, right', 'x', -20, 20], ['Height', 'y', 0, 20], ['Front, back', 'z', -20, 20]].map(([label, k, min, max]) => <NumberField key={k} label={label} value={place[k]} min={min} max={max} step={0.01} suffix="m" onChange={(v) => put({ [k]: v, on: null }, k)} />)}{[['Turn', 'turn'], ['Lean', 'lean']].map(([label, k]) => <NumberField key={k} label={label} value={place[k] ?? 0} min={-180} max={180} suffix="°" onChange={(v) => put({ [k]: v }, k)} />)}</div>;
 
 // Everything outside an open sheet cannot be used, so messages have to be inside the top one.
 const sheets = [], watching = new Set(), shift = (go) => { go(); for (const f of watching) f(); };
 export const useTopSheet = () => useSyncExternalStore((f) => { watching.add(f); return () => watching.delete(f); }, () => sheets.at(-1) ?? null);
-/** A window in the window. Escape and a click beside it close it. The keyboard starts at its field or main button, and goes back to where it was. */
-export function Sheet({ title, close, children, wide }) {
+/** A window in the window. Escape and a click beside it close it. The keyboard starts at its field or main button, and goes back to where it was. `onKey` gets every key first. */
+export function Sheet({ title, close, children, wide, onKey, className = wide ? 'wide' : undefined }) {
   const box = useRef(null);
   useLayoutEffect(() => {
     const d = box.current, was = document.activeElement;
@@ -48,7 +62,7 @@ export function Sheet({ title, close, children, wide }) {
     shift(() => sheets.push(d));
     return () => { d.close(); shift(() => sheets.splice(sheets.indexOf(d), 1)); if (was?.isConnected) was.focus({ preventScroll: true }); };
   }, []);
-  return <dialog ref={box} className={wide ? 'wide' : undefined} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} onPointerDown={(e) => { if (e.target === box.current) close(); }}><div><h2>{title}</h2>{children}</div></dialog>;
+  return <dialog ref={box} className={className} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onClose={() => { const d = box.current; /* The second Escape in a row closes it by itself. */ if (d?.isConnected && !d.open) { d.showModal(); close(); } }} onKeyDown={(e) => { onKey?.(e); if (e.key !== 'Escape') e.stopPropagation(); }} onMouseDown={(e) => { if (e.target === box.current) { /* The keyboard goes back to where it was, not to the page. */ e.preventDefault(); close(); } }}><div><h2>{title}</h2>{children}</div></dialog>;
 }
 
 /** Whether the last thing the person used was the mouse. Then Space plays, also when a button was clicked just before. */
