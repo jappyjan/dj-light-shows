@@ -5,6 +5,7 @@
 // its own in a part, the look of the part. In a show from SoundSwitch what was recorded lies under all of them, and "all" is its Main row.
 // Nothing for "all" ever reaches a hazer, smoke machine, laser or relay. Those only get blocks of their own.
 import { EXTRA, FLICKER, isLook } from './timeline.js';
+import { trackName, wireLevel } from './wired.js';
 
 const S = (n, i) => { const x = Math.sin(n * 127.1 + i * 311.7) * 43758.5453; return x - Math.floor(x); };
 const WHEEL = ['red', 'amber', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'];
@@ -139,7 +140,7 @@ export function compile(show, tracks, last, centre = null) {
     if (!t.risky) over(all.filter(isMove));
     if (!recorded) { aim = onTop(aim, plainAim); shape = onTop(shape, plainGo); }
     over(own);
-    out.push(...aim, ...shape); done.add(t.id); done.add(go);
+    out.push(...aim, ...shape); for (const id of [t.id, go, row]) done.add(id);
   }
   out.push(...blocks.filter((b) => !done.has(b.track)));
   return out;
@@ -149,16 +150,18 @@ export function compile(show, tracks, last, centre = null) {
 export const isEmpty = (show) => !show.from && !show.blocks.length && !(show.parts ?? []).some((p) => p.look || Object.keys(p.own ?? {}).length);
 /**
  * Hazers, smoke machines, lasers and relays that this show starts, by name. `cues` are the saved switches, with what each of them sets. What
- * SoundSwitch recorded only counts where it was moved to another time or changed.
+ * SoundSwitch recorded only counts where it was moved to another time or changed. A block that turns something off does not count.
  */
 export function starts(show, tracks, cues = []) {
-  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t.called ?? t.of ?? t.name])), sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
+  const risky = new Map(tracks.filter((t) => t.risky || t.kind === 'relay').map((t) => [t.id, t])), off = (b) => { const t = risky.get(b.track); return t?.kind === 'relay' && (t.wire ? !wireLevel(t.wire, b.value ?? 255, t.ranges) : b.value === 0); }, sets = new Map(cues.map((c) => [c.id, c.sets ?? []])), moved = (b) => b.move === 'original' && Math.abs(b.src.at - b.from) > 1e-6;
   const ids = [
-    ...show.blocks.flatMap((b) => (b.cue ? (b.was && b.was.from === b.from && String(b.was.cue) === String(b.cue) ? [] : b.cue).flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
+    ...show.blocks.flatMap((b) => (b.cue ? (b.was && b.was.from === b.from && String(b.was.cue) === String(b.cue) ? [] : b.cue).flatMap((c) => sets.get(c) ?? []) : b.move === 'off' || off(b) || (b.move === 'original' && !moved(b)) ? [] : [b.track])),
     ...(show.parts ?? []).flatMap((p) => Object.entries(p.own ?? {}).filter(([, b]) => b.move !== 'off').map(([k]) => k)),
   ];
-  return [...new Set(ids.filter((id) => risky.has(id)).map((id) => risky.get(id)))];
+  return [...new Set(ids.filter((id) => risky.has(id)).map((id) => trackName(risky.get(id))))];
 }
+/** What is on by itself, because its relay is on when the value is low. Only a block turns it off. */
+export const alwaysOn = (tracks) => tracks.filter((t) => t.kind === 'relay' && t.wire?.low).map(trackName);
 
 // --- Changing blocks -----------------------------------------------------------------------------------------------------------
 

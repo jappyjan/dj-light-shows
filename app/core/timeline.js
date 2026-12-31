@@ -3,6 +3,7 @@
 // How points and colours are written is taken from poc/src/design.js, which a Denon played. The window uses this file for its preview.
 import { beatClock, COLOURS } from '../../poc/src/design.js';
 import { FULL } from '../../poc/src/script.js';
+import { isBox } from './wired.js';
 
 export { beatClock, COLOURS, FULL };
 export const MOVES = ['on', 'blink', 'pulse', 'swell', 'fadein', 'fadeout', 'off'];
@@ -16,7 +17,7 @@ export const EXTRA = { uv: 0xff00, 'white lamp': 0xff0000, 'amber lamp': 0xff000
 export const SHAPES = ['Circle', 'Left and right', 'Up and down', 'Wide oval', 'Tall oval', 'Lying eight', 'Standing eight', 'Square', 'Wide triple eight', 'Tall triple eight'];
 
 /** Things that only do something where they have a block of their own. The name counts too: some hazers have an ordinary brightness channel. */
-const RISKY = /laser|haze|hazer|smoke|fog|nebel|dunst/i;
+export const RISKY = /laser|haze|hazer|smoke|fog|nebel|dunst/i;
 /** Channels that are set to a value for as long as a block lasts. */
 export const VALUES = ['relay', 'hazer', 'smoke', 'laser', 'gobo', 'wheel', 'other'];
 
@@ -35,7 +36,7 @@ export const tracksOf = (lights) => { const short = (l, p) => p.name.replace(` -
   // A part goes by its own name, unless another light has one that is called the same.
   const a = abilities(l, p), name = l.parts.length > 1 ? (same(short(l, p)) ? p.name : short(l, p)) : l.name, twice = l.parts.length > 1 && name === p.name && name !== short(l, p), common = { light: l.id, row: p.row, of: name, risky: a.risky, dims: false, moves: a.moves };
   return [
-    ...(a.control ? [{ ...common, id: String(p.row), name, ...(twice ? { part: short(l, p), whose: l.name } : {}), kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps }] : []),
+    ...(a.control ? [{ ...common, id: String(p.row), name, ...(twice ? { part: short(l, p), whose: l.name } : {}), kind: a.control, dims: a.dims, strobes: a.strobes, lamps: a.lamps, ...(isBox(p) ? { box: `${p.row}/${p.channels.find((c) => c.does === 'uv').at}` } : {}) }] : []),
     ...(a.moves ? [{ ...common, id: `${p.row}/pos`, name: 'Position', kind: 'position', extra: true }, { ...common, id: `${p.row}/shape`, name: 'Movement', kind: 'shape', extra: true }] : []),
     ...a.values.map((c) => ({ ...common, id: `${p.row}/${c.at}`, name: c.name || c.does, kind: c.does === 'relay' ? 'relay' : 'value', ...(c.does === 'relay' ? { of: l.name } : {}), does: c.does, extra: true })),
   ];

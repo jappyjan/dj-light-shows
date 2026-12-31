@@ -7,10 +7,13 @@
 // for a gobo with a picture of its own, `way` (1 clockwise, -1 the other way) `speed` (1: faster with higher values, -1: slower), and `laser`
 // false for a programme on a laser channel that leaves the laser off.
 import { DOES, problems } from './lights.js';
+import { wireSays } from './wired.js';
 
-/** What a range can be. "colours" and "gobos" go through several by themselves. */
+/** What a range can be. "colours" and "gobos" go through several by themselves. devices.json has these words by their place: new ones only go to the end. */
 export const WHAT = ['other', 'none', 'level', 'open', 'closed', 'strobe', 'pulse', 'random', 'colour', 'colours', 'gobo', 'gobos', 'turn', 'stop', 'lamp', 'preset'];
-export const SOURCES = { own: 'the maker’s manual', ofl: 'Open Fixture Library', qlc: 'QLC+', mine: 'you' };
+const SOURCES = { own: 'the maker’s manual', ofl: 'Open Fixture Library', qlc: 'QLC+', mine: 'you' };
+/** Where what is known about a device comes from, for a person. */
+export const sourceOf = (d) => d.told ?? SOURCES[d.source];
 
 // --- Fitting ----------------------------------------------------------------------------------------------------------------
 
@@ -40,9 +43,6 @@ const hex = (argb) => `#${(argb & 0xffffff).toString(16).padStart(6, '0')}`;
 /** A range of a project in the words of the library. */
 const told = (r) => { const what = KINDS.get(r.kind) ?? (r.argb != null ? 'colour' : 'other'); return { from: r.from, to: r.to, name: SAYS[r.name] ?? r.name, plain: r.name in SAYS, what, ...(r.argb != null && what === 'colour' ? { colours: [hex(r.argb)] } : {}), ...(what === 'strobe' ? { speed: 1 } : {}) }; };
 
-/** What a project alone says about values, for the picture. `ranges` are those of rangesOf() in picture.js. */
-export const toldBy = (ranges) => Object.fromEntries(Object.entries(ranges).map(([k, r]) => [k, joined(r)]));
-
 /** The ranges of the project, and between them what the library knows. A range without a name gets the one of the library. */
 export function joined(project, device = []) {
   const mine = project.map(told).map(({ plain, ...r }) => { const same = device.find((d) => (d.what === r.what || r.what === 'other') && d.from <= (r.from + r.to) / 2 && (r.from + r.to) / 2 <= d.to); return { ...(r.what === 'other' ? same : {}), ...r, ...(same && r.what === 'strobe' ? { speed: same.speed } : {}), ...(r.what === 'colour' && same?.colours?.length > 1 && same.colours[0] === r.colours?.[0] ? { colours: same.colours } : {}), what: r.what === 'other' ? same?.what ?? 'other' : r.what, name: (plain && same?.name) || r.name || same?.name || WORD[r.what] || 'Something' }; });
@@ -55,20 +55,31 @@ export function joined(project, device = []) {
     for (const r of [...mine].sort((a, b) => a.from - b.from)) { if (r.to < from || r.from > d.to) continue; if (r.from > from) out.push({ ...d, from, to: r.from - 1 }); from = r.to + 1; }
     if (from <= d.to) out.push({ ...d, from });
   }
-  return out.sort((a, b) => a.from - b.from);
+  return named(out.sort((a, b) => a.from - b.from));
+}
+const PLAIN = { open: 'Open', closed: 'Closed', strobe: 'Strobe', pulse: 'Pulse', random: 'Random strobe', colour: 'Colour', colours: 'Goes through colours', gobo: 'Pattern', gobos: 'Goes through patterns', turn: 'Turns', stop: 'Stands still', level: 'Strength', lamp: 'Brightness', preset: 'Preset', none: 'Does nothing' };
+/** What a range is called when nobody gave it a name: "Pattern 2". */
+export function plainName(ranges, i) {
+  const { what, from, to } = ranges[i], same = ranges.filter((r) => r.what === what);
+  return !PLAIN[what] ? `${from} to ${to}` : same.length > 1 ? `${PLAIN[what]} ${same.indexOf(ranges[i]) + 1}` : PLAIN[what];
+}
+/** Every range with a name, and those that only differ in their direction say it. */
+function named(ranges) {
+  const all = ranges.map((r, i) => (r.name ? r : { ...r, name: plainName(ranges, i) }));
+  return all.map((r) => (r.way && all.some((x) => x.name === r.name && x.way === -r.way) ? { ...r, name: `${r.name}, ${r.way > 0 ? 'clockwise' : 'counterclockwise'}` } : r));
 }
 
 const LAMP = ['red', 'green', 'blue', 'white', 'amber', 'uv'];
 const LIT = ['red', 'green', 'blue', 'white', 'amber', 'uv', 'wheel'];
 /** Whether the brightness of this part counts for the others: they have the colours and no brightness of their own. */
-function masters(mode, p) {
+export function masters(mode, p) {
   if (mode.parts.some((x) => x.whole)) return !!mode.parts.find((x) => p.channels.length && x.channels.some((y) => y.at === p.channels[0].at))?.whole;
   const c = p.channels.find((x) => x.does === 'brightness'), mine = c && mode.parts.find((x) => x.channels.some((y) => y.at === c.at)), has = (x, ...list) => x.channels.some((y) => list.includes(y.does));
   return mode.parts.length > 1 && mine?.name === 'Main' && !has(mine, ...LIT) && mode.parts.every((x) => x === mine || (has(x, ...LIT) && !has(x, 'brightness')));
 }
 
 /**
- * What the values of one light mean when it is this device: { means, names }, see explain() in devices.js. `own(row, channel)` gives the ranges
+ * What the values of one light mean when it is this device: { means, names }, see explain() in picture.js. `own(row, channel)` gives the ranges
  * that the project itself has. Without a mode only those count.
  */
 export function meansOf(mode, light, own = () => []) {
@@ -80,7 +91,7 @@ export function meansOf(mode, light, own = () => []) {
       const mine = own(p.row, c.at), ranges = joined(mine, ofDevice(c) ?? []), key = `${p.row}/${c.at}`;
       if (!ranges.length) continue;
       names[key] = ranges;
-      if (mode || (mine.length && ['wheel', 'strobe'].includes(c.does))) means[key] = ranges;
+      if (mode || (mine.length && ['wheel', 'strobe', 'relay'].includes(c.does))) means[key] = ranges;
     }
     if (mode) means[`${p.row}/known`] = [];
     if (mode && masters(mode, p)) means[`${p.row}/master`] = [];
@@ -93,16 +104,20 @@ export const valueFor = (r) => (r.speed === -1 ? r.to : r.speed ? r.from : (r.fr
 /** Whether there is something to choose from by name. A range over everything, or only how strong something is, needs no list. */
 export const choices = (ranges) => (ranges?.length > 1 ? ranges : null);
 /** What a value is called where it can be chosen by name. */
-export const calledBy = (ranges, value) => { const r = choices(ranges)?.find((x) => x.from <= value && value <= x.to); return r ? (r.what === 'preset' && r.name === 'Preset' ? `Preset ${value}` : r.name) : null; };
+export const calledBy = (ranges, value) => { const r = choices(ranges)?.find((x) => x.from <= value && value <= x.to); return r ? nameAt(r, value) : null; };
+/** The name of a range at one of its values. */
+export const nameAt = (r, value) => (r.what === 'preset' && r.name === 'Preset' ? `Preset ${value}` : r.name);
+/** How far a value is in its range from 0 to 1, or how fast that is. */
+export const shareOf = (r, value) => { const x = (value - r.from) / Math.max(1, r.to - r.from); return r.speed === -1 ? 1 - x : x; };
 /** What a new block has: the first value that does something. */
 export const firstValue = (ranges) => { const all = choices(ranges), r = all?.find((x) => !['none', 'open', 'closed', 'stop'].includes(x.what)); return r ? valueFor(r) : 255; };
 /** What a value of a channel says, in words. `ranges` are its names, if it has any. */
 export function saysOf(does, value, ranges) {
   const r = ranges?.find((x) => x.from <= value && value <= x.to), share = `${Math.round(value / 2.55)}%`;
-  if (does === 'relay') return value > 127 ? 'On' : 'Off';
+  if (does === 'relay') return wireSays({}, value, ranges);
   if (!r) return does === 'other' ? '' : share;
   if (['level', 'lamp'].includes(r.what)) return share;
-  return r.what === 'preset' && r.name === 'Preset' ? `Preset ${value}` : r.speed && r.to > r.from ? `${r.name}, ${Math.round((r.speed === -1 ? r.to - value : value - r.from) / (r.to - r.from) * 100)}%` : r.name;
+  return r.speed && r.to > r.from && r.what !== 'preset' ? `${r.name}, ${Math.round(shareOf(r, value) * 100)}%` : nameAt(r, value);
 }
 
 // --- New lights ---------------------------------------------------------------------------------------------------------------
@@ -131,7 +146,7 @@ export function faults(d) {
     names.add(m.name);
     if (!(m.size >= 1 && m.size <= 512) || !m.parts.length) out.push(`${m.name}: ${m.size} channels`);
     for (const p of m.parts) for (const c of p.channels) {
-      if (!(c.does in DOES)) out.push(`${m.name}: unknown function ${c.does}`);
+      if (!Object.hasOwn(DOES, c.does)) out.push(`${m.name}: unknown function ${c.does}`);
       for (const x of [c.at, ...(c.fine === undefined ? [] : [c.fine])]) { if (!(Number.isInteger(x) && x >= 0 && x < m.size)) out.push(`${m.name}: channel ${x} is not in it`); if (used.has(x)) out.push(`${m.name}: channel ${x} is there twice`); used.add(x); }
       let last = -1;
       for (const r of c.ranges) { if (!(Number.isInteger(r.from) && Number.isInteger(r.to) && r.from > last && r.to >= r.from && r.to <= 255)) out.push(`${m.name}, ${c.name}: range ${r.from} to ${r.to}`); last = r.to; if (!WHAT.includes(r.what)) out.push(`${m.name}, ${c.name}: ${r.what}`); if (r.colours && !r.colours.every((x) => /^#[0-9a-f]{6}$/.test(x))) out.push(`${m.name}, ${c.name}: colour ${r.colours}`); }

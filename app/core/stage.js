@@ -6,7 +6,7 @@
 // something is `s` of the way along it, from 0 to 1, and moves with it. What is connected to a relay box has a place too, under "row/at", and the
 // box has none (see onStage). The window uses this file.
 import { abilities } from './timeline.js';
-import { thingsOf, WIRES } from './wired.js';
+import { isBox, thingsOf, WIRES } from './wired.js';
 
 const DEG = Math.PI / 180, round = (v, step = 0.001) => Math.round(v / step) * step, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), tidy = (v) => Math.round(v * 1000) / 1000;
 /** Everything that can be put on a stage. `carries`: lights can hang on it. */
@@ -79,6 +79,8 @@ export function nearest(stage, p, view = 'front', reach = 0.35) {
 /** What a light looks like. */
 export function pictureKind(light, part = light.parts[0]) {
   if (light.wire) return WIRES[light.wire.kind].picture;
+  // Before the name counts: a box called "Laser relay" is still a box.
+  if (isBox(part)) return 'switch';
   const a = abilities(light, part), has = (d) => part.channels.some((c) => c.does === d);
   if (a.moves) return 'mover';
   if (has('laser') || (a.risky && /laser/i.test(`${light.name} ${part.name}`))) return 'laser';
@@ -89,7 +91,7 @@ export function pictureKind(light, part = light.parts[0]) {
   if (has('relay')) return 'switch';
   return 'other';
 }
-/** The same with what is known about its values (see explain() in devices.js): something with beams that turn, and lamps of its own. */
+/** The same with what is known about its values (see explain() in picture.js): something with beams that turn, and lamps of its own. */
 export function drawnAs(light, part, means = {}) {
   const kind = pictureKind(light, part), says = (what) => part.channels.some((c) => c.does !== 'laser' && means[`${part.row}/${c.at}`]?.some((r) => r.what === what));
   if (!means[`${part.row}/known`] || !['par', 'bar', 'lamp', 'other'].includes(kind)) return kind;
@@ -185,6 +187,9 @@ export function defaultStage(all, name = 'Main stage') {
 }
 /** Every stage with every light in it, and no light that is gone. The same object when nothing had to be done. */
 export function fitStages(stages, lights) {
+  // A box with a UV lamp was drawn as that lamp in earlier versions. The lamp gets the place that the box had.
+  const boxes = lights.filter((l) => l.wire?.kind === 'uv').map((l) => [l.id, String(l.id).split('/')[0]]).filter(([, box], i, all) => all.findIndex((x) => x[1] === box) === i && !lights.some((l) => String(l.id) === box)), old = (s) => boxes.filter(([id, box]) => !s.places[id] && s.places[box]);
+  stages = stages.some((s) => old(s).length) ? stages.map((s) => ({ ...s, places: { ...s.places, ...Object.fromEntries(old(s).map(([id, box]) => [id, s.places[box]])) } })) : stages;
   const ids = new Set(lights.map((l) => String(l.id)));
   let changed = false;
   const out = stages.map((s) => {

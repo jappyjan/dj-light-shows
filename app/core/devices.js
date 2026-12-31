@@ -1,14 +1,11 @@
 // The library of devices: what the channels of a device do and what their values mean. It comes with the app (library/) and is only read when
 // it is needed. Everything here explains values. What is written into a project, and what a show sends, never depends on a device that was
 // only recognised.
-// What a device is and what follows from it is in device.js.
+// What a device is and what follows from it is in device.js. What the lights of a project are is in picture.js.
 import fs from 'node:fs';
 import path from 'node:path';
 import { OWN } from '../library/own.js';
-import { faults, fits, meansOf, SOURCES, WHAT, whyNot } from './device.js';
-import { mainVenue } from './setup.js';
-
-export { faults, fits, joined, KIND, lightFrom, SOURCES, toldBy, WHAT, whyNot } from './device.js';
+import { fits, sourceOf, WHAT, whyNot } from './device.js';
 
 // --- Reading ------------------------------------------------------------------------------------------------------------------
 
@@ -101,39 +98,6 @@ export function recognise(light, { maker, name }) {
   return of(mineList) ?? of(library().list);
 }
 
-// --- What a project says, together with the library -------------------------------------------------------------------------------
-
-/** Every part of the lights in a setup with what the project itself has about it: { light, part, attributes, profile }. */
-export function partsIn(setup, lights) {
-  const v = mainVenue(setup), profiles = setup.venues.flatMap((x) => x.profiles), rows = new Map(), flatten = (tracks) => tracks.flatMap((t) => (t.tracks ? flatten(t.tracks) : [t]));
-  const row = new Map(flatten(v.tracks).map((t) => [t.device, t.row]));
-  let n = 0;
-  for (const l of v.lights) { const profile = profiles.find((p) => p.guid === l.profile); l.cells.forEach((_, i) => rows.set(row.get(v.devices[n++]?.device), { profile, attributes: profile?.modes[l.mode]?.cells[i]?.attributes ?? [] })); }
-  return lights.flatMap((light) => light.parts.flatMap((part) => (rows.has(part.row) ? [{ light, part, ...rows.get(part.row) }] : [])));
-}
-export const rangesIn = (profile, a) => (a.wheel ? profile.wheels.find((w) => w.name === a.wheel)?.ranges : a.ranges) ?? [];
-
-/**
- * What the values of all channels mean: { devices, means, names, makers }. `chosen` is what the person said (see the document in location.js):
- * { light: { id, mode } }, where an `id` of null is "not this device". `from` is the same for a light that was added from the library.
- * `devices` says per light what it is: { id, mode, maker, name, source, own }, `own` when the person chose it. `means` is for the picture:
- * { "row/channel": ranges }, with { "row/known": [] } for the parts of a known device and { "row/master": [] } where one dims all the others.
- * Lights without a device only have in it what they always had. `names` has everything that is known, for choosing a value,
- * `makers` who made the others, as the project says.
- */
-export function explain(setup, lights, chosen = {}) {
-  const devices = {}, means = {}, names = {}, makers = {}, parts = partsIn(setup, lights);
-  for (const l of lights) {
-    const said = chosen[l.id], first = parts.find((p) => p.light === l), own = said && 'id' in said, want = own ? said : said?.from;
-    let is = null;
-    if (want?.id && deviceOf(want.id)) { const m = modeOf(want.id, want.mode, l); if (m && fits(l, m)) is = { id: want.id, mode: m.name, ...(own ? { own } : {}) }; } else if (!own && first?.profile) is = recognise(l, first.profile);
-    const d = is && deviceOf(is.id), mode = d?.modes.find((m) => m.name === is.mode);
-    if (first?.profile?.maker && first.profile.maker !== 'Own light') makers[l.id] = first.profile.maker;
-    if (is) devices[l.id] = { ...is, maker: d.maker, name: d.name, source: SOURCES[d.source], ...(d.source === 'mine' ? { mine: true } : {}) };
-    const got = meansOf(mode, l, (row, at) => { const { profile, attributes = [] } = parts.find((x) => x.part.row === row) ?? {}, a = attributes.find((x) => x.channel === at); return a ? rangesIn(profile, a) : []; });
-    Object.assign(means, got.means); Object.assign(names, got.names);
-  }
-  return { devices, means, names, makers };
-}
-/** What the window shows of a device: its modes, whether `light` can be in one, and why one cannot be used for a new light. */
-export const shownDevice = (id, light = null) => { const d = deviceOf(id); return d && { id: d.id, maker: d.maker, name: d.name, codes: d.codes, source: SOURCES[d.source], ...(d.source === 'mine' ? { mine: true } : {}), modes: d.modes.map((m) => ({ ...m, parts: m.parts.map((p) => ({ name: p.name, channels: p.channels.map(({ ranges, ...c }) => c) })), wrong: whyNot(m), fits: !!light && fits(light, m) })) }; };
+/** What the window shows of a device: its modes, whether `light` can be in one, and why one cannot be used for a new light. What values mean is
+ * only there for one that a person made: it goes along with a new light, because the device can change or go away before the light is saved. */
+export const shownDevice = (id, light = null) => { const d = deviceOf(id); return d && { id: d.id, maker: d.maker, name: d.name, codes: d.codes, source: sourceOf(d), ...(d.source === 'mine' ? { mine: true } : {}), modes: d.modes.map((m) => ({ ...m, parts: m.parts.map((p) => ({ name: p.name, channels: p.channels.map(({ ranges, ...c }) => (d.source === 'mine' ? { ...c, ranges: ranges.map(({ image, ...r }) => r) } : c)) })), wrong: whyNot(m), fits: !!light && fits(light, m) })) }; };

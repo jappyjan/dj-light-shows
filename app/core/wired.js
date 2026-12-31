@@ -12,7 +12,7 @@ export const WIRES = {
   lamp: { name: 'Lamp', picture: 'lamp', colour: '#ffe3b0', most: 12, dims: true },
   spot: { name: 'Spot', picture: 'par', colour: '#ffffff', most: 12, dims: true },
   bar: { name: 'Light bar', picture: 'bar', colour: '#ffffff', most: 4, dims: true },
-  uv: { name: 'Blacklight', picture: 'uv', most: 6, dims: true },
+  uv: { name: 'UV lamp', picture: 'uv', most: 6, dims: true },
   strobe: { name: 'Strobe', picture: 'strobe', colour: '#ffffff', most: 6, dims: true },
   laser: { name: 'Laser', picture: 'laser', colour: '#33e06f', most: 1 },
   ball: { name: 'Mirror ball', picture: 'ball', colour: '#ffffff', most: 1 },
@@ -23,14 +23,18 @@ export const WIRES = {
 export const SIZES = [[0.7, 'Small'], [1, 'Normal'], [1.5, 'Large']];
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), hit = (ranges, v) => ranges?.find((r) => r.from <= v && v <= r.to);
 
-/** Every relay channel there is: [{ key, light, part, channel }]. */
-export const relaysOf = (lights) => lights.flatMap((light) => light.parts.flatMap((part) => part.channels.filter((c) => c.does === 'relay').map((channel) => ({ key: `${part.row}/${channel.at}`, light, part, channel }))));
+/** Whether a part is only for switching. A box can have a UV lamp on a channel that SoundSwitch knows as one: looks turn that on, and it is drawn like the others. */
+export const isBox = (part) => part.channels.some((c) => c.does === 'relay') && part.channels.every((c) => c.does === 'relay' || c.does === 'uv');
+/** Every channel that something can be connected to: [{ key, light, part, channel, uv }]. `uv` is one with a UV lamp for looks. */
+export const relaysOf = (lights) => lights.flatMap((light) => light.parts.flatMap((part) => { const box = isBox(part); return part.channels.filter((c) => c.does === 'relay' || (box && c.does === 'uv')).map((channel) => ({ key: `${part.row}/${channel.at}`, light, part, channel, ...(channel.does === 'uv' ? { uv: true } : {}) })); }));
+/** What is connected to one of them. A channel for a UV lamp has one until somebody says something else. */
+export const wireAt = (wired, r) => wired?.[r.key] ?? (r.uv ? { kind: 'uv' } : undefined);
 /** Whether something is connected, so that it is drawn and has a name. Without an entry nobody said anything yet, and "none" is an empty channel. */
 export const isWired = (w) => !!w && Object.hasOwn(WIRES, w.kind);
 export const wireName = (w, channel) => w.name?.trim() || channel || WIRES[w.kind].name;
 /** The connected things as something that can have a place on a stage like a light. They have no channels of their own. */
-export const thingsOf = (lights, wired = {}) => (wired && Object.keys(wired).length ? relaysOf(lights) : []).filter((r) => isWired(wired[r.key])).map(({ key, light, channel }) => {
-  const wire = wired[key], name = wireName(wire, channel.name), n = Math.max(1, Math.min(WIRES[wire.kind].most, wire.count ?? 1));
+export const thingsOf = (lights, wired = {}) => relaysOf(lights).filter((r) => isWired(wireAt(wired, r))).map((r) => {
+  const { key, light, channel } = r, wire = wireAt(wired, r), name = wireName(wire, channel.name), n = Math.max(1, Math.min(WIRES[wire.kind].most, wire.count ?? 1));
   return { id: key, name, wire, n: light.address + channel.at, parts: Array.from({ length: n }, (_, i) => ({ row: i ? `${key}.${i}` : key, name, channels: [] })) };
 });
 
@@ -54,11 +58,13 @@ export const wireSays = (w, value, ranges) => { const x = wireLevel(w, value, ra
 /** What the thing does at that level, in the same words as a part of a light (see meaning() in dmx.js). */
 export function wireState(w, level) {
   const is = (...kinds) => kinds.includes(w.kind), colour = is('uv') ? [123, 45, 255] : rgb(w.colour ?? WIRES[w.kind].colour ?? '#ffffff');
-  return { level: is('smoke', 'laser') ? 0 : level, colour, strobe: is('strobe') && level ? 0.6 : 0, pan: null, tilt: null, relays: [], haze: 0, smoke: is('smoke') ? level : 0, laser: is('laser') ? level : 0, gobo: 0, ...(is('ball') && level ? { turn: 0.06 } : is('fan') && level ? { turn: level * 2 } : {}) };
+  return { level: is('smoke', 'laser') ? 0 : level, colour, strobe: is('strobe') && level ? 0.6 : 0, pan: null, tilt: null, haze: 0, smoke: is('smoke') ? level : 0, laser: is('laser') ? level : 0, gobo: 0, ...(is('ball') && level ? { turn: 0.06 } : is('fan') && level ? { turn: level * 2 } : {}) };
 }
 
 /** The rows of the timeline by the names of what is connected. Only for the window: what is written keeps the names of the channels. */
-export const namedTracks = (tracks, wired = {}, means = {}) => tracks.map((t) => { const w = t.kind === 'relay' ? wired?.[t.id] : null; if (!isWired(w)) return t; const name = wireName(w, t.name); return { ...t, name, called: name, wire: w, ranges: means?.[t.id] ?? null }; });
+export const namedTracks = (tracks, wired = {}, means = {}) => tracks.map((t) => { const w = t.kind === 'relay' ? wireAt(wired, { key: t.id }) : t.box ? wireAt(wired, { key: t.box, uv: true }) : null; if (!isWired(w)) return t; const name = wireName(w, t.name); return { ...t, name, wire: w, ranges: means?.[t.box ?? t.id] ?? null }; });
+/** The name of a row for a sentence about it: what is connected, or the light it belongs to. */
+export const trackName = (t) => (t.wire ? t.name : t.of ?? t.name);
 
 // --- Changing it --------------------------------------------------------------------------------------------------------------
 
@@ -73,7 +79,7 @@ export function setKind(wired, key, kind) {
 /** Copies of boxes get the same things: `pairs` are [light, its copy]. Gives { wired, keys: [[key, key of the copy]] }. */
 export function copyWired(wired, pairs) {
   const out = { ...wired }, keys = [];
-  for (const [l, c] of pairs) l.parts.forEach((p, i) => p.channels.forEach(({ at }) => { const from = `${p.row}/${at}`, to = `${c.parts[i].row}/${at}`, w = wired?.[from]; if (!w) return; const names = Object.values(out).filter(isWired).map((x) => ({ name: x.name ?? '' })); out[to] = { ...w, ...(isWired(w) && w.name?.trim() ? { name: newNames(names, w.name.trim().replace(/ \d+$/, ''), 1)[0] } : {}) }; keys.push([from, to]); }));
+  for (const [l, c] of pairs) for (const r of relaysOf([l])) { const from = r.key, to = `${c.parts[l.parts.indexOf(r.part)].row}/${r.channel.at}`, w = wired?.[from]; if (!w) { if (r.uv) keys.push([from, to]); continue; } const names = Object.values(out).filter(isWired).map((x) => ({ name: x.name ?? '' })); out[to] = { ...w, ...(isWired(w) && w.name?.trim() ? { name: newNames(names, w.name.trim().replace(/ \d+$/, ''), 1)[0] } : {}) }; keys.push([from, to]); }
   return { wired: out, keys };
 }
 /** Only what belongs to a channel that is there. The same object when that is everything. */
@@ -82,18 +88,8 @@ export function fitWired(wired, lights) {
   const there = new Set(lights.flatMap((l) => l.parts.flatMap((p) => p.channels.map((c) => `${p.row}/${c.at}`)))), list = Object.entries(wired), left = list.filter(([k]) => there.has(k));
   return left.length === list.length ? wired : Object.fromEntries(left);
 }
-/** Takes a channel out of a light with one part. Those after it move up, and what is connected to them, their places and their blocks go along. */
-export function dropChannel(doc, id, at) {
-  const light = doc.lights.find((l) => l.id === id), { row } = light.parts[0], to = (k) => { const m = new RegExp(`^${row}/(\\d+)$`).exec(k), n = m && Number(m[1]); return !m || n < at ? k : n === at ? `${row}/gone` : `${row}/${n - 1}`; }, keys = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [to(k), v]).filter(([k]) => k !== `${row}/gone`));
-  return {
-    ...doc, ...(doc.wired ? { wired: keys(doc.wired) } : {}), stages: doc.stages.map((s) => ({ ...s, places: keys(s.places) })),
-    lights: doc.lights.map((l) => (l === light ? { ...l, size: l.size - 1, parts: [{ ...l.parts[0], channels: l.parts[0].channels.filter((x) => x.at !== at).map((x) => (x.at > at ? { ...x, at: x.at - 1 } : x)) }] } : l)),
-    // A block of the channel that is gone stays for now, so that it is counted as lost (see changes.js).
-    shows: doc.shows.map((s) => ({ ...s, blocks: s.blocks.map((b) => { const t = to(b.track); return t === b.track ? b : { ...b, track: t }; }), ...(s.parts ? { parts: s.parts.map((p) => (p.own ? { ...p, own: Object.fromEntries(Object.entries(p.own).map(([k, b]) => [to(k), b])) } : p)) } : {}) })),
-  };
-}
 /** What came from a file, with only what this app knows in it. */
 export const checkedWired = (wired) => Object.fromEntries(Object.entries(wired && typeof wired === 'object' ? wired : {}).filter(([k, w]) => /^\d+\/\d+$/.test(k) && w && typeof w === 'object').map(([k, w]) => [k, {
-  kind: w.kind === 'none' || Object.hasOwn(WIRES, w.kind) ? w.kind : 'other', ...(typeof w.name === 'string' ? { name: w.name.slice(0, 80) } : {}), ...(/^#[0-9a-f]{6}$/i.test(w.colour) ? { colour: w.colour } : {}),
+  kind: w.kind === 'none' || Object.hasOwn(WIRES, w.kind) ? w.kind : 'other', ...(typeof w.name === 'string' ? { name: w.name.slice(0, 80) } : {}), ...(typeof w.colour === 'string' && /^#[0-9a-f]{6}$/i.test(w.colour) ? { colour: w.colour } : {}),
   ...(Number.isInteger(w.count) && w.count > 0 ? { count: Math.min(w.count, 12) } : {}), ...(SIZES.some(([s]) => s === w.size) ? { size: w.size } : {}), ...(typeof w.dims === 'boolean' ? { dims: w.dims } : {}), ...(w.low === true ? { low: true } : {}),
 }]));

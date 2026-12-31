@@ -1,12 +1,12 @@
 // Putting a device together by hand: what the channels do, in which part of the device they are, and what their values look like. Every change
 // gives a new mode. The window uses this file. What a device looks like is in device.js.
-import { lightFrom, meansOf } from './device.js';
+import { lightFrom, masters, meansOf } from './device.js';
 import { WORDS } from './lights.js';
 
 export const newMode = (size, name = '') => ({ name: name || `${size} channel${size === 1 ? '' : 's'}`, size, parts: [{ name: 'Light', channels: [] }] });
 export const newDevice = (id, { name = '', maker = '', size = 4 } = {}) => ({ id: `mine/${id}`, maker, name, codes: [], source: 'mine', modes: [newMode(size)] });
-/** Another device as the start of an own one. "Main" is what databases call the part that counts for all the others. */
-export const copyOf = (d, id) => ({ ...structuredClone(d), id: `mine/${id}`, source: 'mine', name: `${d.name} copy` });
+/** Another device as the start of an own one. Which part counts for all the others is only known from its name in a database, so it is said here. */
+export const copyOf = (d, id) => { const { told, ...rest } = structuredClone(d); return { ...rest, id: `mine/${id}`, source: 'mine', name: `${d.name} copy`, modes: rest.modes.map((m) => ({ ...m, parts: m.parts.map((p) => (masters(m, p) ? { ...p, whole: true } : p)) })) }; };
 /** A light of a project as the start. A light with several parts has the name of the light behind that of each part. */
 export const deviceFromLight = (l, id) => ({ ...newDevice(id, { name: l.name, size: l.size }), modes: [{ ...newMode(l.size), parts: l.parts.map((p) => ({ name: l.parts.length > 1 ? p.name.replace(` - ${l.name}`, '') : 'Light', channels: p.channels.map(({ at, fine, does, name }) => ({ at, ...(fine === undefined || fine === at ? {} : { fine }), does, name, ranges: [] })) })) }] });
 
@@ -49,7 +49,7 @@ export function resize(mode, size) {
 
 const clear = (rows, at, n) => rows.slice(at, at + n).every((r) => r.part === undefined);
 /** The first place for `n` channels where none does anything yet. After the last one when there is no such place. */
-export function roomFor(mode, n) { const rows = rowsOf(mode); for (let at = 0; at + n <= mode.size; at++) if (clear(rows, at, n)) return at; let end = mode.size; while (end > 0 && rows[end - 1].part === undefined) end--; return end; }
+function roomFor(mode, n) { const rows = rowsOf(mode); for (let at = 0; at + n <= mode.size; at++) if (clear(rows, at, n)) return at; let end = mode.size; while (end > 0 && rows[end - 1].part === undefined) end--; return end; }
 const numbered = (name, names) => { const m = /^(.*?) ?(\d+)$/.exec(name), stem = m ? m[1] : name; let n = m ? Number(m[2]) + 1 : 2; while (names.includes(`${stem} ${n}`)) n++; return `${stem} ${n}`; };
 export const addPart = (mode, name = null) => ({ ...mode, parts: [...mode.parts, { name: name ?? numbered('Part', ['Part', ...mode.parts.map((p) => p.name)]), channels: [] }] });
 /** The channels of a removed part do nothing any more. */

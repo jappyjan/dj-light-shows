@@ -3,12 +3,11 @@
 //
 // `ranges`, for the values that are sent, is only what the light setup itself says: { "row/at": [{ from, to, argb, kind }] }. What the library
 // knows about a device is in `means`, and only counts for what the values look like.
+import { KIND, nameAt, shareOf } from './device.js';
 import { levelAt, lookAt } from './original.js';
 import { FULL } from './timeline.js';
 import { thingsOf, wireLevel, wireState } from './wired.js';
 
-/** Kinds of ranges, as SoundSwitch numbers them. */
-const OPEN = 43, STROBE = 46;
 const WARM = [255, 227, 176], WHITE = [255, 255, 255];
 /** How the lamps beside red, green and blue look on a screen. */
 const LAMPS = { white: [255, 244, 229], amber: [255, 140, 26], uv: [123, 45, 255] };
@@ -22,11 +21,11 @@ const clamp = (x) => Math.max(0, Math.min(1, x));
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), LIT = ['red', 'green', 'blue', 'white', 'amber', 'uv'];
 /** How far a value is in its range, or how fast that is, from 0 to 1. */
-const within = (r, v) => { const x = (v - r.from) / Math.max(1, r.to - r.from); return r.speed === -1 ? 1 - x : r.speed ? x : 0.5; }, fast = (r, v) => Math.max(0.05, within(r, v));
+const within = (r, v) => (r.speed ? shareOf(r, v) : 0.5), fast = (r, v) => Math.max(0.05, within(r, v));
 
 /**
  * What every part of every light does, as a Map from row to
- *   { level, colour, strobe, pan, tilt, relays, haze, smoke, laser, gobo }   and, where the values are known,
+ *   { level, colour, strobe, pan, tilt, haze, smoke, laser, gobo }   and, where the values are known,
  *   flash    how `strobe` goes: "strobe", "pulse" or "random"
  *   colours  several at once, for a laser or a split colour
  *   cycle    { way, speed, jump } when it goes through colours by itself, `jump` in steps
@@ -34,7 +33,7 @@ const within = (r, v) => { const x = (v - r.from) / Math.max(1, r.to - r.from); 
  *   pattern  { name, shape, image, shake, scroll }: what is in the beam. `image` is a picture that somebody chose
  *   turn     how fast it turns, from -1 to 1. Below 0 is counterclockwise
  *   text     what cannot be drawn, such as "Preset 3"
- * `means` is from explain() in devices.js. How it moves is in motion.js. What is connected to relays is in there too, by its own key, when
+ * `means` is from explain() in picture.js. How it moves is in motion.js. What is connected to relays is in there too, by its own key, when
  * `wired` says what that is (see wired.js).
  */
 export function meaning(values, lights, means = {}, wired = null) {
@@ -62,7 +61,7 @@ export function meaning(values, lights, means = {}, wired = null) {
 function partOf(values, l, p, means) {
   const raw = (c) => values[l.address + c.at] ?? 0, of = (does) => p.channels.find((c) => c.does === does), share = (does) => { const c = of(does); return c ? raw(c) / 255 : 0; };
   const fine = (does) => { const c = of(does); if (!c) return null; return c.fine !== undefined && c.fine !== c.at ? (raw(c) * 256 + (values[l.address + c.fine] ?? 0)) / 65535 : raw(c) / 255; };
-  const s = { level: 0, colour: WHITE, strobe: 0, pan: fine('pan'), tilt: fine('tilt'), relays: p.channels.filter((c) => c.does === 'relay').map((c) => ({ name: c.name, on: raw(c) > 127 })), haze: share('hazer'), smoke: share('smoke'), laser: Math.max(0, ...p.channels.filter((c) => c.does === 'laser').map((c) => raw(c) / 255)), gobo: of('gobo') ? raw(of('gobo')) : 0 };
+  const s = { level: 0, colour: WHITE, strobe: 0, pan: fine('pan'), tilt: fine('tilt'), haze: share('hazer'), smoke: share('smoke'), laser: Math.max(0, ...p.channels.filter((c) => c.does === 'laser').map((c) => raw(c) / 255)), gobo: of('gobo') ? raw(of('gobo')) : 0 };
   const known = !!means[`${p.row}/known`], rangesOf = (c) => means[`${p.row}/${c.at}`], at = (c) => rangesOf(c)?.find((r) => r.from <= raw(c) && raw(c) <= r.to), mixes = LIT.filter((d) => of(d)), dimmer = of('brightness') ? share('brightness') : null, wheel = of('wheel');
   const says = known ? p.channels.flatMap((c) => { const r = at(c); return r ? [{ c, r, v: raw(c) }] : []; }) : [], lamps = says.filter((x) => x.r.what === 'lamp');
   if (mixes.length || p.channels.some((c) => known && rangesOf(c)?.some((r) => r.what === 'lamp'))) {
@@ -93,7 +92,7 @@ function partOf(values, l, p, means) {
   function blink(r, v) { if (['strobe', 'pulse', 'random'].includes(r.what)) { s.strobe = fast(r, v); s.flash = r.what; } }
   function devicePart() {
     // Without a brightness or colour channel the lamp is on, and only a wheel or shutter is in front of it.
-    if (!mixes.length && !lamps.length && dimmer === null && (wheel || of('gobo')) && turned?.what !== 'closed') s.level = 1;
+    if (!mixes.length && !lamps.length && dimmer === null && (wheel || of('gobo') || (of('strobe') && rangesOf(of('strobe'))?.some((r) => r.what === 'level'))) && turned?.what !== 'closed') s.level = 1;
     if (turned?.what === 'closed') s.level = 0;
     for (const { c, r, v } of says) {
       if (r.what === 'gobo') s.pattern = { name: r.name, shape: r.shape ?? 'any', ...(r.image ? { image: r.image } : {}), shake: r.shake ? fast(r, v) : 0, scroll: 0 };
@@ -101,7 +100,7 @@ function partOf(values, l, p, means) {
       if (r.what === 'turn') s.turn = (r.way ?? 1) * fast(r, v);
       if (['hazer', 'smoke'].includes(c.does) && ['none', 'closed', 'stop'].includes(r.what)) s[c.does === 'hazer' ? 'haze' : 'smoke'] = 0;
       if (c.does === 'gobo' && r.what === 'closed') s.level = 0;
-      if (rangesOf(c).some((x) => x.what === 'preset')) { s.colour = WHITE; if (r.what !== 'none') s.text = r.what === 'preset' && r.name === 'Preset' ? `Preset ${v}` : r.name; }
+      if (rangesOf(c).some((x) => x.what === 'preset')) { s.colour = WHITE; if (r.what !== 'none') s.text = nameAt(r, v); }
       if (['strobe', 'wheel', 'laser'].includes(c.does)) continue;
       blink(r, v);
       if (c.does === 'gobo') { if (['colour', 'colours'].includes(r.what)) paint(r, v); continue; }
@@ -154,7 +153,7 @@ export function dmxAt(picture, lights, ranges, t, into = new Uint8Array(512)) {
     for (let r = row; r && !chain.includes(r); r = byId.get(r.owner)) chain.push(r);
     const inside = (list) => list?.find((s) => s.start <= t && t < s.end), all = [...chain, show.main];
     if (has('strobe')) {
-      const c = p.channels.find((x) => x.does === 'strobe'), s = all.map((r) => inside(r.strobes)).find(Boolean), known = ranges[`${p.row}/${c.at}`], open = known?.find((x) => x.kind === OPEN), fast = known?.find((x) => x.kind === STROBE);
+      const c = p.channels.find((x) => x.does === 'strobe'), s = all.map((r) => inside(r.strobes)).find(Boolean), known = ranges[`${p.row}/${c.at}`], open = known?.find((x) => x.kind === KIND.open), fast = known?.find((x) => x.kind === KIND.strobe);
       const share = s ? clamp((s.from + (s.to - s.from) * (t - s.start) / (s.end - s.start || 1)) / 100) : 0;
       into[l.address + c.at] = share ? (fast ? Math.round(fast.from + share * (fast.to - fast.from)) : Math.round(share * 255)) : open ? open.to : 0;
     }
